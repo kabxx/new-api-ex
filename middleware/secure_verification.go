@@ -6,13 +6,20 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 )
 
-// SecureVerificationRequired protects channel key disclosure. Other sensitive
-// operations validate their narrower proof scopes in their controller.
+// SecureVerificationRequired protects channel key disclosure outside self-use
+// mode. Other sensitive operations validate their narrower proof scopes in
+// their controller.
 func SecureVerificationRequired() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if operation_setting.SelfUseModeEnabled {
+			c.Set("secure_verified", true)
+			c.Next()
+			return
+		}
 		if !RequireSecurityProof(c, "channel.key.read", []string{"2fa", "passkey"}) {
 			return
 		}
