@@ -5322,6 +5322,8 @@
     "Minimum samples cannot exceed the recent sample size": "最小サンプル数は直近のサンプル数を超えられません",
     "First output timeout (seconds)": "最初の出力タイムアウト（秒）",
     "Timing starts when the upstream request is sent. 0 disables this text-generation check. Control events do not count; image, audio, embedding, and task modes are excluded. A timed-out attempt is cancelled, counted as a channel failure, and retried when allowed.": "上流リクエストを送信した時点から計測します。0 でこのテキスト生成チェックを無効にします。制御イベントは出力に含めず、画像・音声・Embedding・タスクモードは対象外です。タイムアウトした試行は中止してチャネル失敗として記録し、可能な場合は再試行します。",
-    "Enter an integer from 0 to 600 seconds": "0～600 秒の整数を入力してください"
+    "Enter an integer from 0 to 600 seconds": "0～600 秒の整数を入力してください",
+    "Same-channel retries": "同一チャネルでの再試行回数",
+    "Additional attempts on the selected channel before failover. These attempts count toward Retry Times; 0 switches channels immediately.": "フェイルオーバー前に、選択したチャネルで追加試行する回数です。この回数は合計再試行回数に含まれ、0 の場合は直ちにチャネルを切り替えます。"
   }
 }

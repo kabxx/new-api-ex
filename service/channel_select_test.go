@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -124,4 +125,77 @@ func TestAutoLegacyCrossGroupAdvancesPriorityAndGroupWithoutResettingAttempt(t *
 	assert.Nil(t, channel)
 	assert.True(t, p.CandidateExhausted)
 	assert.Equal(t, 3, p.GetRetry())
+}
+
+func TestLegacySameChannelRetriesDoNotSkipNextPriority(t *testing.T) {
+	high, medium, low := int64(100), int64(50), int64(10)
+	weight := uint(100)
+	channels := []model.Channel{
+		{Id: 1, Name: "high", Key: "key-1", Group: "default", Models: "model", Status: common.ChannelStatusEnabled, Priority: &high, Weight: &weight},
+		{Id: 2, Name: "medium", Key: "key-2", Group: "default", Models: "model", Status: common.ChannelStatusEnabled, Priority: &medium, Weight: &weight},
+		{Id: 3, Name: "low", Key: "key-3", Group: "default", Models: "model", Status: common.ChannelStatusEnabled, Priority: &low, Weight: &weight},
+	}
+	abilities := []model.Ability{
+		{Group: "default", Model: "model", ChannelId: 1, Enabled: true, Priority: &high, Weight: weight},
+		{Group: "default", Model: "model", ChannelId: 2, Enabled: true, Priority: &medium, Weight: weight},
+		{Group: "default", Model: "model", ChannelId: 3, Enabled: true, Priority: &low, Weight: weight},
+	}
+	c := setupAutoRetrySelectionTest(t, []string{"default"}, channels, abilities)
+	p := NewRetryParam(c, "default", "model", "/v1/responses")
+	p.Setting.ChannelStrategy = operation_setting.RetryChannelLegacy
+	p.Setting.SameChannelRetryTimes = 2
+
+	first, _, err := CacheGetRandomSatisfiedChannel(p)
+	require.NoError(t, err)
+	require.NotNil(t, first)
+	assert.Equal(t, 1, first.Id)
+	p.RecordSelection(first.Id, 0, false)
+
+	p.AdvanceRetry(first, false)
+	assert.Equal(t, 1, p.RetryCurrentChannel().Id)
+	p.AdvanceRetry(first, false)
+	assert.Equal(t, 1, p.RetryCurrentChannel().Id)
+	p.AdvanceRetry(first, false)
+	assert.Nil(t, p.RetryCurrentChannel())
+
+	next, _, err := CacheGetRandomSatisfiedChannel(p)
+	require.NoError(t, err)
+	require.NotNil(t, next)
+	assert.Equal(t, 2, next.Id)
+	assert.Equal(t, 3, p.GetRetry())
+	assert.Equal(t, 1, p.GetFailoverIndex())
+}
+
+func TestSamePriorityRetriesCurrentChannelBeforeSelectingPeer(t *testing.T) {
+	high, low := int64(100), int64(10)
+	weight := uint(100)
+	channels := []model.Channel{
+		{Id: 1, Name: "high-a", Key: "key-1", Group: "default", Models: "model", Status: common.ChannelStatusEnabled, Priority: &high, Weight: &weight},
+		{Id: 2, Name: "high-b", Key: "key-2", Group: "default", Models: "model", Status: common.ChannelStatusEnabled, Priority: &high, Weight: &weight},
+		{Id: 3, Name: "low", Key: "key-3", Group: "default", Models: "model", Status: common.ChannelStatusEnabled, Priority: &low, Weight: &weight},
+	}
+	abilities := []model.Ability{
+		{Group: "default", Model: "model", ChannelId: 1, Enabled: true, Priority: &high, Weight: weight},
+		{Group: "default", Model: "model", ChannelId: 2, Enabled: true, Priority: &high, Weight: weight},
+		{Group: "default", Model: "model", ChannelId: 3, Enabled: true, Priority: &low, Weight: weight},
+	}
+	c := setupAutoRetrySelectionTest(t, []string{"default"}, channels, abilities)
+	p := NewRetryParam(c, "default", "model", "/v1/responses")
+	p.Setting.ChannelStrategy = operation_setting.RetryChannelSamePriority
+	p.Setting.SameChannelRetryTimes = 1
+
+	first, _, err := CacheGetRandomSatisfiedChannel(p)
+	require.NoError(t, err)
+	require.NotNil(t, first)
+	p.RecordSelection(first.Id, 0, false)
+	p.AdvanceRetry(first, false)
+	require.Same(t, first, p.RetryCurrentChannel())
+	p.RecordSelection(first.Id, 0, false)
+	p.AdvanceRetry(first, false)
+
+	next, _, err := CacheGetRandomSatisfiedChannel(p)
+	require.NoError(t, err)
+	require.NotNil(t, next)
+	assert.NotEqual(t, first.Id, next.Id)
+	assert.Equal(t, high, next.GetPriority())
 }

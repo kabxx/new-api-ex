@@ -61,15 +61,21 @@ describe('routing reliability bulk submission', () => {
   test('only submits the explicit routing reliability option whitelist', () => {
     const current = {
       RetryTimes: 20,
+      'retry_setting.same_channel_retry_times': 2,
       unrelated_option: 'must-not-leak',
     }
-    const baseline = { RetryTimes: 10 }
+    const baseline = {
+      RetryTimes: 10,
+      'retry_setting.same_channel_retry_times': 0,
+    }
 
     assert.deepEqual(buildChangedOptionPayload(current, baseline), {
       RetryTimes: '20',
+      'retry_setting.same_channel_retry_times': '2',
     })
-    assert.equal(ROUTING_RELIABILITY_OPTION_KEYS.length, 32)
+    assert.equal(ROUTING_RELIABILITY_OPTION_KEYS.length, 33)
     for (const key of [
+      'retry_setting.same_channel_retry_times',
       'retry_setting.same_priority_strategy',
       'monitor_setting.auto_disable_strategy',
       'monitor_setting.auto_disable_window_minutes',

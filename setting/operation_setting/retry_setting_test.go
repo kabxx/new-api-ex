@@ -22,17 +22,21 @@ func TestRetrySettingDefaultsPreserveLegacyBehavior(t *testing.T) {
 	assert.Equal(t, RetryChannelLegacy, setting.ChannelStrategy)
 	assert.Equal(t, RetryExhaustedStop, setting.ExhaustedAction)
 	assert.False(t, setting.TryOtherKeys)
+	assert.Zero(t, setting.SameChannelRetryTimes)
 }
 
 func TestValidateRetryOptionUsesTechnicalBoundsOnly(t *testing.T) {
 	assert.NoError(t, ValidateRetryOption("retry_setting.time_budget_seconds", strconv.FormatInt(int64(^uint64(0)>>1), 10)))
 	assert.NoError(t, ValidateRetryOption("retry_setting.jitter_percent", "1000000"))
 	assert.NoError(t, ValidateRetryOption("retry_setting.delay_strategy", RetryDelayImmediate))
+	assert.NoError(t, ValidateRetryOption("retry_setting.same_channel_retry_times", "2"))
 	assert.Error(t, ValidateRetryOption("retry_setting.time_budget_seconds", "-1"))
 	assert.Error(t, ValidateRetryOption("retry_setting.fixed_delay_milliseconds", "1.5"))
 	assert.Error(t, ValidateRetryOption("retry_setting.jitter_percent", "NaN"))
 	assert.Error(t, ValidateRetryOption("retry_setting.delay_strategy", "random"))
 	assert.Error(t, ValidateRetryOption("retry_setting.channel_strategy", "round_robin"))
+	assert.Error(t, ValidateRetryOption("retry_setting.same_channel_retry_times", "-1"))
+	assert.Error(t, ValidateRetryOption("retry_setting.same_channel_retry_times", "1.5"))
 	assert.Error(t, ValidateRetryOption("retry_setting.unknown", "0"))
 }
 

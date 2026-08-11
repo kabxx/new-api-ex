@@ -254,6 +254,7 @@ func TestRoutingReliabilityBulkValidatesBeforeCommitAndPublishesCompletePayload(
 			"same_priority_strategy":              previousRetry.SamePriorityStrategy,
 			"exhausted_action":                    previousRetry.ExhaustedAction,
 			"try_other_keys":                      strconv.FormatBool(previousRetry.TryOtherKeys),
+			"same_channel_retry_times":            strconv.Itoa(previousRetry.SameChannelRetryTimes),
 		})
 	})
 
@@ -266,6 +267,7 @@ func TestRoutingReliabilityBulkValidatesBeforeCommitAndPublishesCompletePayload(
 		{"RetryTimes": "17", "monitor_setting.first_token_timeout_seconds": "601"},
 		{"RetryTimes": "17", "monitor_setting.first_token_timeout_seconds": "1.5"},
 		{"RetryTimes": "17", "retry_setting.same_priority_strategy": "by_name"},
+		{"RetryTimes": "17", "retry_setting.same_channel_retry_times": "-1"},
 	}
 	for _, values := range invalidCases {
 		require.Error(t, UpdateRoutingReliabilityOptionsBulk(values))
@@ -299,6 +301,7 @@ func TestRoutingReliabilityBulkValidatesBeforeCommitAndPublishesCompletePayload(
 		"retry_setting.same_priority_strategy":                   operation_setting.SamePriorityLatencyFirst,
 		"retry_setting.exhausted_action":                         operation_setting.RetryExhaustedCycle,
 		"retry_setting.try_other_keys":                           "true",
+		"retry_setting.same_channel_retry_times":                 "2",
 		"monitor_setting.auto_test_channel_enabled":              "true",
 		"monitor_setting.auto_test_channel_minutes":              "5",
 		"monitor_setting.channel_test_mode":                      operation_setting.ChannelTestModePassiveRecovery,
@@ -313,12 +316,12 @@ func TestRoutingReliabilityBulkValidatesBeforeCommitAndPublishesCompletePayload(
 		"monitor_setting.channel_availability_notify_enabled":    "true",
 		"monitor_setting.channel_availability_notify_recipients": `["Admin@Example.com","admin@example.com"]`,
 	}
-	require.Len(t, values, 32)
+	require.Len(t, values, 33)
 	require.NoError(t, UpdateRoutingReliabilityOptionsBulk(values))
 
 	var count int64
 	require.NoError(t, db.Model(&Option{}).Count(&count).Error)
-	assert.Equal(t, int64(32), count)
+	assert.Equal(t, int64(33), count)
 	assert.Equal(t, 17, common.RetryTimes)
 	assert.Equal(t, 0.75, common.ChannelDisableThreshold)
 	assert.True(t, common.AutomaticDisableChannelEnabled)
@@ -334,6 +337,7 @@ func TestRoutingReliabilityBulkValidatesBeforeCommitAndPublishesCompletePayload(
 	assert.Equal(t, operation_setting.SamePriorityLatencyFirst, retry.SamePriorityStrategy)
 	assert.Equal(t, operation_setting.RetryExhaustedCycle, retry.ExhaustedAction)
 	assert.True(t, retry.TryOtherKeys)
+	assert.Equal(t, 2, retry.SameChannelRetryTimes)
 	monitor := operation_setting.GetMonitorSettingSnapshot()
 	assert.True(t, monitor.AutoTestChannelEnabled)
 	assert.Equal(t, float64(5), monitor.AutoTestChannelMinutes)

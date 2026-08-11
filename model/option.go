@@ -35,6 +35,7 @@ var routingReliabilityBulkOptionKeys = map[string]struct{}{
 	"retry_setting.channel_strategy": {}, "retry_setting.exhausted_action": {},
 	"retry_setting.same_priority_strategy":      {},
 	"retry_setting.try_other_keys":              {},
+	"retry_setting.same_channel_retry_times":    {},
 	"monitor_setting.auto_test_channel_enabled": {},
 	"monitor_setting.auto_test_channel_minutes": {},
 	"monitor_setting.channel_test_mode":         {}, "monitor_setting.zero_token_as_failure": {},

@@ -227,6 +227,7 @@ type RoutingReliabilitySectionProps = {
     AutomaticDisableStatusCodes: string
     AutomaticRetryStatusCodes: string
     'retry_setting.time_budget_seconds': number
+    'retry_setting.same_channel_retry_times': number
     'retry_setting.delay_strategy': RetryDelayStrategy
     'retry_setting.fixed_delay_milliseconds': number
     'retry_setting.exponential_base_delay_milliseconds': number
@@ -267,6 +268,7 @@ type NormalizedRoutingReliabilityValues = {
   AutomaticDisableStatusCodes: string
   AutomaticRetryStatusCodes: string
   'retry_setting.time_budget_seconds': number
+  'retry_setting.same_channel_retry_times': number
   'retry_setting.delay_strategy': RetryDelayStrategy
   'retry_setting.fixed_delay_milliseconds': number
   'retry_setting.exponential_base_delay_milliseconds': number
@@ -329,6 +331,8 @@ const buildFormDefaults = (
   AutomaticRetryStatusCodes: defaults.AutomaticRetryStatusCodes ?? '',
   retry_setting: {
     time_budget_seconds: defaults['retry_setting.time_budget_seconds'] ?? 0,
+    same_channel_retry_times:
+      defaults['retry_setting.same_channel_retry_times'] ?? 0,
     delay_strategy: normalizeRetryDelayStrategy(
       defaults['retry_setting.delay_strategy']
     ),
@@ -408,6 +412,8 @@ const normalizeDefaults = (
   ).normalized,
   'retry_setting.time_budget_seconds':
     defaults['retry_setting.time_budget_seconds'] ?? 0,
+  'retry_setting.same_channel_retry_times':
+    defaults['retry_setting.same_channel_retry_times'] ?? 0,
   'retry_setting.delay_strategy': normalizeRetryDelayStrategy(
     defaults['retry_setting.delay_strategy']
   ),
@@ -495,6 +501,8 @@ const normalizeFormValues = (
     ).normalized,
     'retry_setting.time_budget_seconds':
       values.retry_setting.time_budget_seconds,
+    'retry_setting.same_channel_retry_times':
+      values.retry_setting.same_channel_retry_times,
     'retry_setting.delay_strategy': values.retry_setting.delay_strategy,
     'retry_setting.fixed_delay_milliseconds':
       values.retry_setting.fixed_delay_milliseconds,
@@ -709,6 +717,30 @@ export function RoutingReliabilitySection({
                     <FormDescription>
                       {t(
                         'Extra attempts after the initial request; -1 means unlimited'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='retry_setting.same_channel_retry_times'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Same-channel retries')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        type='number'
+                        min='0'
+                        step='1'
+                        {...safeNumberFieldProps(field)}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Additional attempts on the selected channel before failover. These attempts count toward Retry Times; 0 switches channels immediately.'
                       )}
                     </FormDescription>
                     <FormMessage />

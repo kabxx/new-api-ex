@@ -61,6 +61,48 @@ func TestRetryAllowanceUsesNegativeRetryTimesForAllRequestTypes(t *testing.T) {
 	assert.True(t, p.HasRetryAllowance(true))
 }
 
+func TestAdvanceRetryKeepsTotalAttemptsSeparateFromChannelFailovers(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	channel := &model.Channel{Id: 7, Key: "key"}
+	p := NewRetryParam(c, "default", "model", "/v1/responses")
+	p.Setting.SameChannelRetryTimes = 2
+
+	p.AdvanceRetry(channel, false)
+	assert.Equal(t, 1, p.GetRetry())
+	assert.Zero(t, p.GetFailoverIndex())
+	require.Same(t, channel, p.RetryCurrentChannel())
+
+	p.AdvanceRetry(channel, false)
+	assert.Equal(t, 2, p.GetRetry())
+	assert.Zero(t, p.GetFailoverIndex())
+	require.Same(t, channel, p.RetryCurrentChannel())
+
+	p.AdvanceRetry(channel, false)
+	assert.Equal(t, 3, p.GetRetry())
+	assert.Equal(t, 1, p.GetFailoverIndex())
+	assert.Nil(t, p.RetryCurrentChannel())
+
+	p.AdvanceRetry(channel, true)
+	assert.Equal(t, 4, p.GetRetry())
+	assert.Equal(t, 2, p.GetFailoverIndex())
+	assert.Nil(t, p.RetryCurrentChannel())
+}
+
+func TestAdvanceRetryDefaultImmediatelyFailsOver(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	p := NewRetryParam(c, "default", "model", "/v1/responses")
+
+	p.AdvanceRetry(&model.Channel{Id: 7}, false)
+
+	assert.Equal(t, 1, p.GetRetry())
+	assert.Equal(t, 1, p.GetFailoverIndex())
+	assert.Nil(t, p.RetryCurrentChannel())
+}
+
 func TestRetryWaitHonorsCancellationAndBudget(t *testing.T) {
 	p := &RetryParam{Setting: operation_setting.GetRetrySetting(), StartedAt: time.Now()}
 	p.Setting.TimeBudgetSeconds = 1

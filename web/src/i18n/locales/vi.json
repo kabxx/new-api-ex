@@ -5322,6 +5322,8 @@
     "Minimum samples cannot exceed the recent sample size": "Số mẫu tối thiểu không được vượt quá cỡ mẫu gần đây",
     "First output timeout (seconds)": "Thời gian chờ đầu ra đầu tiên (giây)",
     "Timing starts when the upstream request is sent. 0 disables this text-generation check. Control events do not count; image, audio, embedding, and task modes are excluded. A timed-out attempt is cancelled, counted as a channel failure, and retried when allowed.": "Bộ đếm bắt đầu khi gửi yêu cầu lên thượng nguồn. 0 sẽ tắt kiểm tra tạo văn bản này. Sự kiện điều khiển không được tính; chế độ ảnh, âm thanh, embedding và tác vụ bị loại trừ. Lần thử quá thời gian sẽ bị hủy, tính là lỗi kênh và thử lại khi được phép.",
-    "Enter an integer from 0 to 600 seconds": "Nhập số giây nguyên từ 0 đến 600"
+    "Enter an integer from 0 to 600 seconds": "Nhập số giây nguyên từ 0 đến 600",
+    "Same-channel retries": "Số lần thử lại cùng kênh",
+    "Additional attempts on the selected channel before failover. These attempts count toward Retry Times; 0 switches channels immediately.": "Số lần thử thêm trên kênh đã chọn trước khi chuyển kênh. Các lần thử này được tính vào tổng số lần thử lại; 0 sẽ chuyển kênh ngay lập tức."
   }
 }

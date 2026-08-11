@@ -52,6 +52,7 @@ describe('retry setting validation', () => {
   test('keeps inactive delay fields instead of discarding their values', () => {
     const result = createRetrySettingSchema(translate).safeParse({
       time_budget_seconds: 0,
+      same_channel_retry_times: 2,
       delay_strategy: 'immediate',
       fixed_delay_milliseconds: 750,
       exponential_base_delay_milliseconds: 125,
@@ -66,6 +67,7 @@ describe('retry setting validation', () => {
 
     assert.equal(result.success, true)
     if (result.success) {
+      assert.equal(result.data.same_channel_retry_times, 2)
       assert.equal(result.data.fixed_delay_milliseconds, 750)
       assert.equal(result.data.exponential_base_delay_milliseconds, 125)
       assert.equal(result.data.exponential_max_delay_milliseconds, 5000)

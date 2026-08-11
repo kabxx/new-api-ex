@@ -334,6 +334,7 @@ export function ModelMutateDrawer({
       AutomaticRetryStatusCodes:
         '100-199,300-399,401-407,409-499,500-503,505-523,525-599',
       'retry_setting.time_budget_seconds': 0,
+      'retry_setting.same_channel_retry_times': 0,
       'retry_setting.delay_strategy': 'immediate',
       'retry_setting.fixed_delay_milliseconds': 0,
       'retry_setting.exponential_base_delay_milliseconds': 250,

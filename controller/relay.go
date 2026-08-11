@@ -586,7 +586,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			}
 		}
 		retryParam.FinishAttemptTrace(newAPIError, delay, decision, outcome)
-		processChannelError(c, *lastChannelError, newAPIError)
+		channelDisabled := processChannelError(c, *lastChannelError, newAPIError)
 
 		if !willRetry {
 			if retryParam.GetRetry() > 0 && c.Request.Context().Err() == nil {
@@ -603,7 +603,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			}
 			break
 		}
-		retryParam.IncreaseRetry()
+		retryParam.AdvanceRetry(channel, channelDisabled)
 	}
 
 	useChannel := c.GetStringSlice("use_channel")
@@ -700,6 +700,19 @@ func fastTokenCountMetaForPricing(request dto.Request) *types.TokenCountMeta {
 }
 
 func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service.RetryParam) (*model.Channel, *types.NewAPIError) {
+	if channel := retryParam.RetryCurrentChannel(); channel != nil {
+		if !retryParam.Setting.TryOtherKeys {
+			return channel, nil
+		}
+		newAPIError := middleware.SetupContextForSelectedChannelWithKeyExclusions(c, channel, info.OriginModelName, retryParam.ExcludedKeyIndexes(channel.Id))
+		if newAPIError == nil {
+			return channel, nil
+		}
+		if newAPIError.GetErrorCode() != types.ErrorCodeChannelNoAvailableKey {
+			return nil, newAPIError
+		}
+		retryParam.AbandonSameChannelRetry(channel)
+	}
 	if info.ChannelMeta == nil {
 		autoBan := c.GetBool("auto_ban")
 		autoBanInt := 1
@@ -736,7 +749,8 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		if newAPIError == nil {
 			return channel, nil
 		}
-		canSkipUnavailableChannel := retryParam.Setting.ChannelStrategy == operation_setting.RetryChannelSamePriority || retryParam.Setting.TryOtherKeys
+		canSkipUnavailableChannel := retryParam.Setting.ChannelStrategy == operation_setting.RetryChannelSamePriority ||
+			retryParam.Setting.TryOtherKeys || retryParam.Setting.SameChannelRetryTimes > 0
 		if !canSkipUnavailableChannel || newAPIError.GetErrorCode() != types.ErrorCodeChannelNoAvailableKey {
 			return nil, newAPIError
 		}
@@ -1008,6 +1022,7 @@ func RelayTask(c *gin.Context) {
 	retryParam := service.NewRetryParam(c, relayInfo.TokenGroup, relayInfo.OriginModelName, c.Request.URL.Path)
 	var lastChannelError *types.ChannelError
 	lastMultiKeyIndex := 0
+	selectionBarrierAttempts := 0
 
 	for {
 		if retryParam.GetRetry() > 0 && !retryParam.CanStartRetryAttempt() {
@@ -1020,8 +1035,10 @@ func RelayTask(c *gin.Context) {
 			break
 		}
 		var channel *model.Channel
+		channelIsLocked := false
 
 		if lockedCh, ok := relayInfo.LockedChannel.(*model.Channel); ok && lockedCh != nil {
+			channelIsLocked = true
 			freshChannel, refreshErr := model.GetChannelById(lockedCh.Id, true)
 			if refreshErr != nil {
 				taskErr = service.TaskErrorWrapperLocal(refreshErr, "task_channel_not_found", http.StatusBadRequest)
@@ -1091,6 +1108,15 @@ func RelayTask(c *gin.Context) {
 		if channel != nil {
 			validatedChannel, validationErr := model.ValidateChannelAttempt(channel.Id, common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex), common.GetContextKeyString(c, constant.ContextKeyChannelKey))
 			if validationErr != nil {
+				canSkipStaleChannel := !channelIsLocked && (retryParam.Setting.ChannelStrategy == operation_setting.RetryChannelSamePriority ||
+					retryParam.Setting.TryOtherKeys || retryParam.Setting.SameChannelRetryTimes > 0)
+				if canSkipStaleChannel && excludeStaleChannelAttempt(retryParam, channel, common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex), validationErr) {
+					selectionBarrierAttempts++
+					if selectionBarrierAttempts < 32 {
+						continue
+					}
+					service.UpdateRetryTraceDecision(c, "candidate_exhausted", "failed")
+				}
 				taskErr = service.TaskErrorWrapperLocal(validationErr, "task_channel_disabled", http.StatusBadRequest)
 				break
 			}
@@ -1118,10 +1144,20 @@ func RelayTask(c *gin.Context) {
 		c.Request.Body = io.NopCloser(bodyStorage)
 		validatedChannel, validationErr := validateChannelAttemptForSend(c, channel)
 		if validationErr != nil {
+			canSkipStaleChannel := !channelIsLocked && (retryParam.Setting.ChannelStrategy == operation_setting.RetryChannelSamePriority ||
+				retryParam.Setting.TryOtherKeys || retryParam.Setting.SameChannelRetryTimes > 0)
+			if canSkipStaleChannel && excludeStaleChannelAttempt(retryParam, channel, common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex), validationErr) {
+				selectionBarrierAttempts++
+				if selectionBarrierAttempts < 32 {
+					continue
+				}
+				service.UpdateRetryTraceDecision(c, "candidate_exhausted", "failed")
+			}
 			taskErr = service.TaskErrorWrapperLocal(validationErr, "task_channel_disabled", http.StatusBadRequest)
 			break
 		}
 		channel = validatedChannel
+		selectionBarrierAttempts = 0
 		if relayInfo.LockedChannel != nil {
 			relayInfo.LockedChannel = validatedChannel
 		}
@@ -1175,8 +1211,9 @@ func RelayTask(c *gin.Context) {
 		}
 		retryParam.FinishAttemptTrace(taskAPIError, delay, decision, outcome)
 
+		channelDisabled := false
 		if !taskErr.LocalError {
-			processChannelError(c, *lastChannelError, taskAPIError)
+			channelDisabled = processChannelError(c, *lastChannelError, taskAPIError)
 		}
 
 		if !willRetry {
@@ -1194,7 +1231,11 @@ func RelayTask(c *gin.Context) {
 			}
 			break
 		}
-		retryParam.IncreaseRetry()
+		if channelIsLocked {
+			retryParam.IncreaseRetry()
+		} else {
+			retryParam.AdvanceRetry(channel, channelDisabled || taskErr.LocalError)
+		}
 	}
 
 	useChannel := c.GetStringSlice("use_channel")

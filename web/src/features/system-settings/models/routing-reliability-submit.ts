@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-
 export type BulkUpdateOutcome =
   | { success: true }
   | { success: false; message: string }
@@ -31,6 +30,7 @@ export const ROUTING_RELIABILITY_OPTION_KEYS = [
   'AutomaticDisableStatusCodes',
   'AutomaticRetryStatusCodes',
   'retry_setting.time_budget_seconds',
+  'retry_setting.same_channel_retry_times',
   'retry_setting.delay_strategy',
   'retry_setting.fixed_delay_milliseconds',
   'retry_setting.exponential_base_delay_milliseconds',

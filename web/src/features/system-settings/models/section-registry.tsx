@@ -82,6 +82,8 @@ const MODELS_SECTIONS = [
           AutomaticRetryStatusCodes: settings.AutomaticRetryStatusCodes,
           'retry_setting.time_budget_seconds':
             settings['retry_setting.time_budget_seconds'],
+          'retry_setting.same_channel_retry_times':
+            settings['retry_setting.same_channel_retry_times'],
           'retry_setting.delay_strategy':
             settings['retry_setting.delay_strategy'],
           'retry_setting.fixed_delay_milliseconds':

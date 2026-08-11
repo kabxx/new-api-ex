@@ -19,6 +19,7 @@ type RetryParam struct {
 	ModelName            string
 	RequestPath          string
 	Retry                *int
+	failoverIndex        int
 	Setting              operation_setting.RetrySetting
 	StartedAt            time.Time
 	TriedChannels        map[int]struct{}
@@ -29,6 +30,8 @@ type RetryParam struct {
 	AutoGroupIndex       int
 	SelectedAutoGroup    string
 	CandidateExhausted   bool
+	sameChannelRetries   int
+	retryChannel         *model.Channel
 }
 
 func (p *RetryParam) GetRetry() int {
@@ -39,15 +42,119 @@ func (p *RetryParam) GetRetry() int {
 }
 
 func (p *RetryParam) SetRetry(retry int) {
+	if p == nil {
+		return
+	}
 	p.Retry = &retry
+	if retry > 0 {
+		p.failoverIndex = retry
+	} else {
+		p.failoverIndex = 0
+	}
+	p.sameChannelRetries = 0
+	p.retryChannel = nil
 }
 
 func (p *RetryParam) IncreaseRetry() {
+	if p == nil {
+		return
+	}
+	p.increaseRetry()
+	if p.failoverIndex < math.MaxInt {
+		p.failoverIndex++
+	}
+	p.sameChannelRetries = 0
+	p.retryChannel = nil
+}
+
+func (p *RetryParam) increaseRetry() {
 	if p.Retry == nil {
 		p.Retry = new(int)
 	}
 	if *p.Retry < math.MaxInt {
 		*p.Retry++
+	}
+}
+
+func (p *RetryParam) GetFailoverIndex() int {
+	if p == nil {
+		return 0
+	}
+	return p.failoverIndex
+}
+
+// AdvanceRetry schedules either another attempt on channel or a channel failover.
+func (p *RetryParam) AdvanceRetry(channel *model.Channel, channelUnavailable bool) {
+	if p == nil {
+		return
+	}
+	p.ensurePolicy()
+	p.increaseRetry()
+
+	if p.Setting.SameChannelRetryTimes <= 0 {
+		if p.failoverIndex < math.MaxInt {
+			p.failoverIndex++
+		}
+		return
+	}
+
+	if channel != nil && !channelUnavailable && p.sameChannelRetries < p.Setting.SameChannelRetryTimes {
+		if _, unavailable := p.UnavailableChannels[channel.Id]; !unavailable {
+			p.retryChannel = channel
+			p.sameChannelRetries++
+			return
+		}
+	}
+
+	p.completeChannelRound(channel)
+	p.retryChannel = nil
+	p.sameChannelRetries = 0
+	if p.failoverIndex < math.MaxInt {
+		p.failoverIndex++
+	}
+}
+
+func (p *RetryParam) RetryCurrentChannel() *model.Channel {
+	if p == nil {
+		return nil
+	}
+	return p.retryChannel
+}
+
+func (p *RetryParam) AbandonSameChannelRetry(channel *model.Channel) {
+	if p == nil || p.retryChannel == nil {
+		return
+	}
+	if channel != nil && channel.Id != p.retryChannel.Id {
+		return
+	}
+	p.ensurePolicy()
+	p.completeChannelRound(p.retryChannel)
+	p.retryChannel = nil
+	p.sameChannelRetries = 0
+	if p.failoverIndex < math.MaxInt {
+		p.failoverIndex++
+	}
+}
+
+func (p *RetryParam) completeChannelRound(channel *model.Channel) {
+	if channel == nil {
+		return
+	}
+	p.TriedChannels[channel.Id] = struct{}{}
+	if !p.Setting.TryOtherKeys {
+		return
+	}
+	if p.TriedKeys[channel.Id] == nil {
+		p.TriedKeys[channel.Id] = make(map[int]struct{})
+	}
+	keys := channel.GetKeys()
+	if len(keys) == 0 {
+		p.TriedKeys[channel.Id][0] = struct{}{}
+		return
+	}
+	for keyIndex := range keys {
+		p.TriedKeys[channel.Id][keyIndex] = struct{}{}
 	}
 }
 
@@ -71,7 +178,13 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 	param.CandidateExhausted = false
 	if param.TokenGroup != "auto" {
 		if param.Setting.ChannelStrategy == operation_setting.RetryChannelLegacy && !param.Setting.TryOtherKeys {
-			channel, err := model.GetRandomSatisfiedChannel(param.TokenGroup, param.ModelName, param.GetRetry(), param.RequestPath)
+			var channel *model.Channel
+			var err error
+			if param.Setting.SameChannelRetryTimes > 0 {
+				channel, err = param.selectLegacyWithoutReplacement(param.TokenGroup)
+			} else {
+				channel, err = model.GetRandomSatisfiedChannel(param.TokenGroup, param.ModelName, param.GetFailoverIndex(), param.RequestPath)
+			}
 			param.CandidateExhausted = err == nil && channel == nil
 			return channel, param.TokenGroup, err
 		}
@@ -145,8 +258,10 @@ func (p *RetryParam) selectAutoWithoutCrossGroup(groups []string) (*model.Channe
 			var err error
 			if p.Setting.TryOtherKeys {
 				channel, err = p.selectLegacyWithKeys(group)
+			} else if p.Setting.SameChannelRetryTimes > 0 {
+				channel, err = p.selectLegacyWithoutReplacement(group)
 			} else {
-				channel, err = model.GetRandomSatisfiedChannel(group, p.ModelName, p.GetRetry(), p.RequestPath)
+				channel, err = model.GetRandomSatisfiedChannel(group, p.ModelName, p.GetFailoverIndex(), p.RequestPath)
 			}
 			if err != nil {
 				return nil, group, false, err
@@ -229,6 +344,9 @@ func (p *RetryParam) selectLegacyAcrossAutoGroups(groups []string) (*model.Chann
 				options.TriedKeys = p.TriedKeys
 				options.UnavailableChannels = p.UnavailableChannels
 				options.TryOtherKeys = true
+			} else if p.Setting.SameChannelRetryTimes > 0 {
+				options.TriedChannels = p.TriedChannels
+				options.UnavailableChannels = p.UnavailableChannels
 			}
 			channel, priorityCount, err := model.SelectSamePriorityChannel(group, p.ModelName, p.RequestPath, options)
 			if err != nil {
@@ -250,13 +368,35 @@ func (p *RetryParam) selectLegacyAcrossAutoGroups(groups []string) (*model.Chann
 }
 
 func (p *RetryParam) selectLegacyWithKeys(group string) (*model.Channel, error) {
-	priorityIndex := p.GetRetry()
+	priorityIndex := p.GetFailoverIndex()
 	for {
 		channel, priorityCount, err := model.SelectSamePriorityChannel(group, p.ModelName, p.RequestPath, model.RetryChannelSelectionOptions{
 			PriorityIndex:       priorityIndex,
 			TriedKeys:           p.TriedKeys,
 			UnavailableChannels: p.UnavailableChannels,
 			TryOtherKeys:        true,
+		})
+		if err != nil || channel != nil || priorityCount == 0 {
+			return channel, err
+		}
+		if priorityIndex >= priorityCount {
+			priorityIndex = priorityCount - 1
+			continue
+		}
+		if priorityIndex+1 >= priorityCount {
+			return nil, nil
+		}
+		priorityIndex++
+	}
+}
+
+func (p *RetryParam) selectLegacyWithoutReplacement(group string) (*model.Channel, error) {
+	priorityIndex := p.GetFailoverIndex()
+	for {
+		channel, priorityCount, err := model.SelectSamePriorityChannel(group, p.ModelName, p.RequestPath, model.RetryChannelSelectionOptions{
+			PriorityIndex:       priorityIndex,
+			TriedChannels:       p.TriedChannels,
+			UnavailableChannels: p.UnavailableChannels,
 		})
 		if err != nil || channel != nil || priorityCount == 0 {
 			return channel, err
@@ -325,12 +465,9 @@ func (p *RetryParam) RecordSelection(channelID, keyIndex int, isMultiKey bool) {
 			keyIndex = 0
 		}
 		p.TriedKeys[channelID][keyIndex] = struct{}{}
-		if p.Setting.ChannelStrategy != operation_setting.RetryChannelSamePriority {
-			return
-		}
 		return
 	}
-	if p.Setting.ChannelStrategy != operation_setting.RetryChannelSamePriority {
+	if p.Setting.ChannelStrategy != operation_setting.RetryChannelSamePriority && p.Setting.SameChannelRetryTimes <= 0 {
 		return
 	}
 	p.TriedChannels[channelID] = struct{}{}
@@ -350,6 +487,13 @@ func (p *RetryParam) MarkChannelUnavailable(channel *model.Channel) {
 		}
 		p.TriedKeys[channel.Id] = indexes
 	}
+	if p.retryChannel != nil && p.retryChannel.Id == channel.Id {
+		p.retryChannel = nil
+		p.sameChannelRetries = 0
+		if p.failoverIndex < math.MaxInt {
+			p.failoverIndex++
+		}
+	}
 }
 
 func (p *RetryParam) MarkKeyUnavailable(channelID, keyIndex int) {
@@ -361,12 +505,22 @@ func (p *RetryParam) MarkKeyUnavailable(channelID, keyIndex int) {
 		p.TriedKeys[channelID] = make(map[int]struct{})
 	}
 	p.TriedKeys[channelID][keyIndex] = struct{}{}
+	if !p.Setting.TryOtherKeys && p.retryChannel != nil && p.retryChannel.Id == channelID {
+		p.completeChannelRound(p.retryChannel)
+		p.retryChannel = nil
+		p.sameChannelRetries = 0
+		if p.failoverIndex < math.MaxInt {
+			p.failoverIndex++
+		}
+	}
 }
 
 func (p *RetryParam) ResetCandidateRound() {
 	p.ensurePolicy()
 	p.TriedChannels = make(map[int]struct{})
 	p.TriedKeys = make(map[int]map[int]struct{})
+	p.sameChannelRetries = 0
+	p.retryChannel = nil
 	p.PriorityIndexByGroup = make(map[string]int)
 	p.AutoGroupIndex = 0
 	if p.TokenGroup == "auto" && p.SelectedAutoGroup != "" && p.Ctx != nil && !common.GetContextKeyBool(p.Ctx, constant.ContextKeyTokenCrossGroupRetry) {

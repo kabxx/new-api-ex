@@ -260,6 +260,7 @@ export type ModelSettings = {
   AutomaticDisableStatusCodes: string
   AutomaticRetryStatusCodes: string
   'retry_setting.time_budget_seconds': number
+  'retry_setting.same_channel_retry_times': number
   'retry_setting.delay_strategy': 'immediate' | 'fixed' | 'exponential'
   'retry_setting.fixed_delay_milliseconds': number
   'retry_setting.exponential_base_delay_milliseconds': number

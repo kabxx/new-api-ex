@@ -89,6 +89,7 @@ export function createRetrySettingSchema(
   const safeInteger = createSafeNonNegativeIntegerSchema(translate)
   return z.object({
     time_budget_seconds: safeInteger,
+    same_channel_retry_times: safeInteger,
     delay_strategy: z.enum(retryDelayStrategies),
     fixed_delay_milliseconds: safeInteger,
     exponential_base_delay_milliseconds: safeInteger,

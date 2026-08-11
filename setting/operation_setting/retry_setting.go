@@ -36,6 +36,7 @@ type RetrySetting struct {
 	SamePriorityStrategy                string  `json:"same_priority_strategy"`
 	ExhaustedAction                     string  `json:"exhausted_action"`
 	TryOtherKeys                        bool    `json:"try_other_keys"`
+	SameChannelRetryTimes               int     `json:"same_channel_retry_times"`
 }
 
 var retrySetting = RetrySetting{
@@ -50,6 +51,7 @@ var retrySetting = RetrySetting{
 	SamePriorityStrategy:                SamePriorityWeightedRandom,
 	ExhaustedAction:                     RetryExhaustedStop,
 	TryOtherKeys:                        false,
+	SameChannelRetryTimes:               0,
 }
 
 func init() {
@@ -72,6 +74,11 @@ func ValidateRetryOption(key, value string) error {
 		}
 	case "retry_setting.time_budget_seconds", "retry_setting.fixed_delay_milliseconds", "retry_setting.exponential_base_delay_milliseconds", "retry_setting.exponential_max_delay_milliseconds":
 		parsed, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || parsed < 0 {
+			return fmt.Errorf("%s must be a non-negative integer", key)
+		}
+	case "retry_setting.same_channel_retry_times":
+		parsed, err := strconv.Atoi(value)
 		if err != nil || parsed < 0 {
 			return fmt.Errorf("%s must be a non-negative integer", key)
 		}
