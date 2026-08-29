@@ -1022,12 +1022,10 @@ func UpdateChannel(c *gin.Context) {
 		})
 		return
 	}
-	originProxy := originChannel.GetSetting().Proxy
+	originSettings := originChannel.GetSetting()
 	proxyChanged := false
 	if _, settingProvided := requestData["setting"]; settingProvided {
-		newProxy, _ := service.NormalizeProxyURL(channel.GetSetting().Proxy)
-		normalizedOriginProxy, originProxyErr := service.NormalizeProxyURL(originProxy)
-		proxyChanged = originProxyErr != nil || normalizedOriginProxy != newProxy
+		proxyChanged = channelProxySettingsChanged(originSettings, channel.GetSetting())
 	}
 
 	// Always copy the original ChannelInfo so that fields like IsMultiKey and MultiKeySize are retained.
@@ -1140,8 +1138,8 @@ func UpdateChannel(c *gin.Context) {
 	}
 	evaluateChannelAvailability(service.ChannelAvailabilitySourceMultiKey, []service.ChannelAvailabilityRelatedChannel{{ID: channel.Id, Name: channel.Name}})
 	model.InitChannelCache()
-	if proxyChanged {
-		service.InvalidateProxyClient(originProxy)
+	if proxyChanged && originSettings.EffectiveProxyMode() == dto.ChannelProxyModeCustom {
+		service.InvalidateProxyClient(originSettings.Proxy)
 	}
 	// 记录变更的字段名（语言无关的字段标识），密钥仅记录"已更换"绝不记录内容。
 	changedFields := make([]string, 0)
@@ -1260,14 +1258,34 @@ func equalStringPtr(a, b *string) bool {
 	return *a == *b
 }
 
+// channelProxySettingsChanged compares the effective proxy identity rather
+// than the retained address alone. System/direct modes intentionally keep a
+// stale address in settings, so parsing that address would both reject valid
+// mode switches and invalidate unrelated proxy clients.
+func channelProxySettingsChanged(previous, next dto.ChannelSettings) bool {
+	previousMode := previous.EffectiveProxyMode()
+	nextMode := next.EffectiveProxyMode()
+	if previousMode != nextMode {
+		return true
+	}
+	if previousMode != dto.ChannelProxyModeCustom {
+		return false
+	}
+
+	previousProxy, previousErr := service.NormalizeProxyURL(previous.Proxy)
+	nextProxy, nextErr := service.NormalizeProxyURL(next.Proxy)
+	return previousErr != nil || nextErr != nil || previousProxy != nextProxy
+}
+
 type fetchModelsRequest struct {
-	ChannelID      int     `json:"channel_id"`
-	BaseURL        *string `json:"base_url"`
-	Type           int     `json:"type"`
-	Key            string  `json:"key"`
-	AdvancedCustom *string `json:"advanced_custom"`
-	HeaderOverride *string `json:"header_override"`
-	Proxy          *string `json:"proxy"`
+	ChannelID      int                  `json:"channel_id"`
+	BaseURL        *string              `json:"base_url"`
+	Type           int                  `json:"type"`
+	Key            string               `json:"key"`
+	AdvancedCustom *string              `json:"advanced_custom"`
+	HeaderOverride *string              `json:"header_override"`
+	Proxy          *string              `json:"proxy"`
+	ProxyMode      dto.ChannelProxyMode `json:"proxy_mode"`
 }
 
 func buildAdvancedCustomModelPreviewChannel(req fetchModelsRequest) (*model.Channel, error) {
@@ -1326,11 +1344,14 @@ func buildAdvancedCustomModelPreviewChannel(req fetchModelsRequest) (*model.Chan
 		}
 		channel.HeaderOverride = &rawHeaderOverride
 	}
-	if req.Proxy != nil {
-		channelSettings := channel.GetSetting()
-		channelSettings.Proxy = strings.TrimSpace(*req.Proxy)
-		channel.SetSetting(channelSettings)
+	channelSettings := channel.GetSetting()
+	if strings.TrimSpace(string(req.ProxyMode)) != "" {
+		channelSettings.ProxyMode = req.ProxyMode
 	}
+	if req.Proxy != nil {
+		channelSettings.Proxy = strings.TrimSpace(*req.Proxy)
+	}
+	channel.SetSetting(channelSettings)
 
 	if err := validateChannel(channel, false); err != nil {
 		return nil, err
@@ -1378,6 +1399,21 @@ func FetchModels(c *gin.Context) {
 			Key:     key,
 			BaseURL: &baseURL,
 		}
+		channelSettings := channel.GetSetting()
+		if strings.TrimSpace(string(req.ProxyMode)) != "" {
+			channelSettings.ProxyMode = req.ProxyMode
+		}
+		if req.Proxy != nil {
+			channelSettings.Proxy = strings.TrimSpace(*req.Proxy)
+		}
+		channel.SetSetting(channelSettings)
+	}
+	if err := channel.ValidateSettings(); err != nil {
+		c.JSON(http.StatusOK, gin.H{
+			"success": false,
+			"message": err.Error(),
+		})
+		return
 	}
 
 	models, err := fetchChannelUpstreamModelIDs(channel)
@@ -2145,7 +2181,7 @@ func OllamaPullModel(c *gin.Context) {
 	}
 
 	key := strings.Split(channel.Key, "\n")[0]
-	err = ollama.PullOllamaModel(baseURL, key, req.ModelName)
+	err = ollama.PullOllamaModelWithProxy(baseURL, key, req.ModelName, service.ResolveChannelProxy(channel.GetSetting()))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
@@ -2223,7 +2259,7 @@ func OllamaPullModelStream(c *gin.Context) {
 	}
 
 	// 执行拉取
-	err = ollama.PullOllamaModelStream(baseURL, key, req.ModelName, progressCallback)
+	err = ollama.PullOllamaModelStreamWithProxy(baseURL, key, req.ModelName, progressCallback, service.ResolveChannelProxy(channel.GetSetting()))
 
 	if err != nil {
 		errorData, _ := json.Marshal(gin.H{
@@ -2290,7 +2326,7 @@ func OllamaDeleteModel(c *gin.Context) {
 	}
 
 	key := strings.Split(channel.Key, "\n")[0]
-	err = ollama.DeleteOllamaModel(baseURL, key, req.ModelName)
+	err = ollama.DeleteOllamaModelWithProxy(baseURL, key, req.ModelName, service.ResolveChannelProxy(channel.GetSetting()))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
@@ -2339,7 +2375,7 @@ func OllamaVersion(c *gin.Context) {
 	}
 
 	key := strings.Split(channel.Key, "\n")[0]
-	version, err := ollama.FetchOllamaVersion(baseURL, key)
+	version, err := ollama.FetchOllamaVersionWithProxy(baseURL, key, service.ResolveChannelProxy(channel.GetSetting()))
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,

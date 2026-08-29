@@ -20,14 +20,24 @@ import (
 )
 
 var (
-	httpClient              *http.Client
-	ssrfProtectedHTTPClient *http.Client
-	proxyClients            = proxyHTTPClientCache{
+	httpClient                    *http.Client
+	directHTTPClient              *http.Client
+	ssrfProtectedHTTPClient       *http.Client
+	directSSRFProtectedHTTPClient *http.Client
+	proxyClients                  = proxyHTTPClientCache{
 		clients: make(map[string]*http.Client),
 		aliases: make(map[string]string),
 	}
 	legacyProxyURLWarnings sync.Map
 )
+
+// DirectProxyURL is an internal marker used by legacy task-adaptor methods
+// that accept only a proxy URL string. It is never sent to an upstream server.
+const DirectProxyURL = "direct://new-api"
+
+// directProxyCacheKey is kept separate from the empty key used by the legacy
+// system-proxy client cache. It must not be parsed as a real proxy URL.
+const directProxyCacheKey = "\x01direct"
 
 type proxyHTTPClientCache struct {
 	mutex   sync.RWMutex
@@ -116,8 +126,11 @@ func clientCacheKey(proxyCacheKey string, policy HTTPTransportPolicy) string {
 func InitHttpClient() {
 	policy := defaultHTTPTransportPolicy()
 	httpClient = newDirectHTTPClient(policy, nil)
+	directHTTPClient = newNoProxyHTTPClient(policy, nil)
 	proxyClients.store(clientCacheKey("", policy), httpClient)
+	proxyClients.store(clientCacheKey(directProxyCacheKey, policy), directHTTPClient)
 	ssrfProtectedHTTPClient = newProtectedFetchHTTPClient()
+	directSSRFProtectedHTTPClient = newDirectProtectedFetchHTTPClient()
 }
 
 // GetHttpClient returns the general outbound client used by relay/provider
@@ -131,6 +144,48 @@ func GetHttpClient() *http.Client {
 	return httpClient
 }
 
+// GetHttpClientWithoutProxy returns a relay client that bypasses HTTP(S)_PROXY
+// and other process-level proxy environment variables.
+func GetHttpClientWithoutProxy() *http.Client {
+	if directHTTPClient != nil {
+		return directHTTPClient
+	}
+	// InitHttpClient normally runs during application startup. Keep this
+	// fallback useful for package callers and tests that run before startup.
+	return newNoProxyHTTPClient(defaultHTTPTransportPolicy(), nil)
+}
+
+// ResolveChannelProxy converts channel settings to the proxy argument expected
+// by older task and provider helpers. Empty means the system/environment proxy;
+// DirectProxyURL means an explicit direct connection.
+func ResolveChannelProxy(settings dto.ChannelSettings) string {
+	switch settings.EffectiveProxyMode() {
+	case dto.ChannelProxyModeDirect:
+		return DirectProxyURL
+	case dto.ChannelProxyModeCustom:
+		return strings.TrimSpace(settings.Proxy)
+	default:
+		return ""
+	}
+}
+
+// GetHttpClientForChannelSettings selects the outbound client for a channel.
+// Legacy settings without proxy_mode retain the old address-based behavior.
+func GetHttpClientForChannelSettings(settings dto.ChannelSettings) (*http.Client, error) {
+	if strings.TrimSpace(string(settings.ProxyMode)) != "" {
+		if err := settings.ValidateProxyMode(); err != nil {
+			return nil, err
+		}
+	}
+	return GetHttpClientWithProxySettings(ResolveChannelProxy(settings), settings)
+}
+
+// IsDirectProxy reports whether a legacy proxy argument requests an explicit
+// direct connection.
+func IsDirectProxy(rawProxyURL string) bool {
+	return strings.EqualFold(strings.TrimSpace(rawProxyURL), DirectProxyURL)
+}
+
 // GetSSRFProtectedHTTPClient 返回带拨号时 SSRF 校验的客户端。
 // ssrfProtectedHTTPClient 由 InitHttpClient 在启动时初始化，运行期只读。
 func GetSSRFProtectedHTTPClient() *http.Client {
@@ -138,6 +193,50 @@ func GetSSRFProtectedHTTPClient() *http.Client {
 		return GetHttpClient()
 	}
 	return ssrfProtectedHTTPClient
+}
+
+// GetSSRFProtectedHTTPClientWithoutProxy returns the SSRF-protected fetch
+// client while bypassing process-level HTTP(S)_PROXY settings.
+func GetSSRFProtectedHTTPClientWithoutProxy() *http.Client {
+	if fetchSetting := system_setting.GetFetchSetting(); fetchSetting != nil && !fetchSetting.EnableSSRFProtection {
+		return GetHttpClientWithoutProxy()
+	}
+	if directSSRFProtectedHTTPClient != nil {
+		return directSSRFProtectedHTTPClient
+	}
+	return newDirectProtectedFetchHTTPClient()
+}
+
+// GetSSRFProtectedHTTPClientForChannelSettings selects an SSRF-protected
+// client for channel-owned fetches. Custom proxies are handled by the regular
+// proxy client because the protected fetch path separately validates the URL.
+func GetSSRFProtectedHTTPClientForChannelSettings(settings dto.ChannelSettings) *http.Client {
+	if settings.EffectiveProxyMode() == dto.ChannelProxyModeDirect {
+		return GetSSRFProtectedHTTPClientWithoutProxy()
+	}
+	return GetSSRFProtectedHTTPClient()
+}
+
+// GetHttpClientForChannelFetch selects the client used to fetch a URL stored
+// by a channel task. System and direct modes retain the SSRF-protected fetch
+// clients, while custom mode uses the configured proxy client. Callers using
+// custom mode must perform the one-time URL validation appropriate for a
+// proxied request because the protected dialer cannot inspect the final target
+// behind the proxy.
+func GetHttpClientForChannelFetch(settings dto.ChannelSettings) (*http.Client, error) {
+	if strings.TrimSpace(string(settings.ProxyMode)) != "" {
+		if err := settings.ValidateProxyMode(); err != nil {
+			return nil, err
+		}
+	}
+	switch settings.EffectiveProxyMode() {
+	case dto.ChannelProxyModeCustom:
+		return GetHttpClientForChannelSettings(settings)
+	case dto.ChannelProxyModeDirect:
+		return GetSSRFProtectedHTTPClientWithoutProxy(), nil
+	default:
+		return GetSSRFProtectedHTTPClient(), nil
+	}
 }
 
 func newProxyURLConfig(parsedURL *url.URL) *proxyURLConfig {
@@ -288,6 +387,10 @@ func configureProxyTransport(transport *http.Transport, proxyURL *url.URL) error
 }
 
 func newTransportFactory(proxyURL *url.URL, tlsConfig *tls.Config) (func() *http.Transport, error) {
+	return newTransportFactoryWithEnvironmentProxy(proxyURL, tlsConfig, true)
+}
+
+func newTransportFactoryWithEnvironmentProxy(proxyURL *url.URL, tlsConfig *tls.Config, useEnvironmentProxy bool) (func() *http.Transport, error) {
 	// Validate proxy configuration once before creating shard transports.
 	if proxyURL != nil {
 		probe := newRelayHTTPTransport()
@@ -299,8 +402,10 @@ func newTransportFactory(proxyURL *url.URL, tlsConfig *tls.Config) (func() *http
 		transport := newRelayHTTPTransport()
 		if proxyURL != nil {
 			_ = configureProxyTransport(transport, proxyURL)
-		} else {
+		} else if useEnvironmentProxy {
 			transport.Proxy = http.ProxyFromEnvironment
+		} else {
+			transport.Proxy = nil
 		}
 		if tlsConfig != nil {
 			transport.TLSClientConfig = tlsConfig.Clone()
@@ -315,6 +420,19 @@ func newHTTPClientFromPolicy(policy HTTPTransportPolicy, proxyURL *url.URL, tlsC
 		return nil, err
 	}
 	return newHTTPClientFromTransportFactory(policy, factory), nil
+}
+
+func newNoProxyHTTPClient(policy HTTPTransportPolicy, tlsConfig *tls.Config) *http.Client {
+	factory, err := newTransportFactoryWithEnvironmentProxy(nil, tlsConfig, false)
+	if err != nil {
+		// A nil proxy cannot fail validation; retain a defensive fallback for
+		// consistency with newDirectHTTPClient.
+		transport := newRelayHTTPTransport()
+		transport.Proxy = nil
+		applyHTTPTransportPolicy(transport, policy)
+		return newRelayHTTPClient(transport)
+	}
+	return newHTTPClientFromTransportFactory(policy, factory)
 }
 
 func newHTTPClientFromTransportFactory(policy HTTPTransportPolicy, factory func() *http.Transport) *http.Client {
@@ -364,11 +482,33 @@ func GetHttpClientWithProxy(rawProxyURL string) (*http.Client, error) {
 // channel transport settings. Default auto + 1 shard shares the same client pool as
 // GetHttpClientWithProxy / GetHttpClient for the empty-proxy case.
 func GetHttpClientWithProxySettings(rawProxyURL string, settings dto.ChannelSettings) (*http.Client, error) {
+	if strings.TrimSpace(string(settings.ProxyMode)) != "" {
+		if err := settings.ValidateProxyMode(); err != nil {
+			return nil, err
+		}
+	}
 	policy := NormalizeHTTPTransportPolicy(settings)
 	trimmedProxyURL := strings.TrimSpace(rawProxyURL)
+	// Explicit channel modes take precedence over the legacy proxy argument.
+	// Older call sites pass settings.Proxy directly, while the UI intentionally
+	// retains that value when switching to system/direct mode. Without this
+	// normalization a retained address would silently override the selection.
+	if strings.TrimSpace(string(settings.ProxyMode)) != "" {
+		switch settings.EffectiveProxyMode() {
+		case dto.ChannelProxyModeSystem:
+			trimmedProxyURL = ""
+		case dto.ChannelProxyModeCustom:
+			trimmedProxyURL = strings.TrimSpace(settings.Proxy)
+		case dto.ChannelProxyModeDirect:
+			trimmedProxyURL = DirectProxyURL
+		}
+	}
 
+	if IsDirectProxy(trimmedProxyURL) {
+		return getOrCreateNoProxyClient(policy)
+	}
 	if trimmedProxyURL == "" {
-		return getOrCreateDirectClient(policy)
+		return getOrCreateSystemProxyClient(policy)
 	}
 
 	if client, ok := proxyClients.get(trimmedProxyURL, policy); ok {
@@ -388,7 +528,7 @@ func GetHttpClientWithProxySettings(rawProxyURL string, settings dto.ChannelSett
 	})
 }
 
-func getOrCreateDirectClient(policy HTTPTransportPolicy) (*http.Client, error) {
+func getOrCreateSystemProxyClient(policy HTTPTransportPolicy) (*http.Client, error) {
 	defaultPolicy := defaultHTTPTransportPolicy()
 	if policy == defaultPolicy {
 		if client := GetHttpClient(); client != nil {
@@ -406,9 +546,31 @@ func getOrCreateDirectClient(policy HTTPTransportPolicy) (*http.Client, error) {
 	})
 }
 
+func getOrCreateNoProxyClient(policy HTTPTransportPolicy) (*http.Client, error) {
+	if policy == defaultHTTPTransportPolicy() {
+		if client := GetHttpClientWithoutProxy(); client != nil {
+			return client, nil
+		}
+		return http.DefaultClient, nil
+	}
+
+	if client, ok := proxyClients.get(directProxyCacheKey, policy); ok {
+		return client, nil
+	}
+	return proxyClients.getOrCreate(directProxyCacheKey, nil, policy, func() (*http.Client, error) {
+		return newNoProxyHTTPClient(policy, nil), nil
+	})
+}
+
 // InvalidateProxyClient removes every cached policy variant for one proxy and
 // closes their idle connections (including all HTTP/2 shards).
 func InvalidateProxyClient(rawProxyURL string) {
+	if IsDirectProxy(rawProxyURL) {
+		for _, client := range proxyClients.removeProxy(directProxyCacheKey) {
+			client.CloseIdleConnections()
+		}
+		return
+	}
 	parsedURL, legacySuffixStripped, err := common.ParseProxyURLRuntime(rawProxyURL)
 	if err != nil || parsedURL == nil {
 		return
@@ -429,14 +591,18 @@ func InvalidateProxyClient(rawProxyURL string) {
 // a pointer replacement.
 func ResetProxyClientCache() {
 	defaultClient := httpClient
+	directClient := directHTTPClient
 	for _, client := range proxyClients.reset() {
 		client.CloseIdleConnections()
 	}
-	if defaultClient == nil {
-		return
+	if defaultClient != nil {
+		defaultClient.CloseIdleConnections()
+		proxyClients.store(clientCacheKey("", defaultHTTPTransportPolicy()), defaultClient)
 	}
-	defaultClient.CloseIdleConnections()
-	proxyClients.store(clientCacheKey("", defaultHTTPTransportPolicy()), defaultClient)
+	if directClient != nil {
+		directClient.CloseIdleConnections()
+		proxyClients.store(clientCacheKey(directProxyCacheKey, defaultHTTPTransportPolicy()), directClient)
+	}
 }
 
 // NewProxyHttpClient is kept for compatibility.

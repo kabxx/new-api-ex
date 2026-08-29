@@ -26,6 +26,7 @@ import type {
   Channel,
   ChannelBalanceResponse,
   ChannelOpsResponse,
+  ChannelProxyMode,
   ChannelTestResponse,
   CopyChannelParams,
   CopyChannelResponse,
@@ -534,6 +535,7 @@ export async function fetchModels(data: {
   advanced_custom?: string
   header_override?: string
   proxy?: string
+  proxy_mode?: ChannelProxyMode
 }): Promise<FetchModelsResponse> {
   const res = await api.post(
     '/api/channel/fetch_models',

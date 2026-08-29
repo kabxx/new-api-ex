@@ -123,6 +123,43 @@ func TestAutomaticMultiKeyStatusChangesChannelOnlyAtAvailabilityBoundary(t *test
 	assert.Equal(t, common.ChannelStatusEnabled, recover.CurrentStatus)
 }
 
+func TestAutomaticMultiKeyRepeatedStateDoesNotCreateAnotherMutation(t *testing.T) {
+	db := setupChannelStatusTransitionTest(t, false)
+	channel := Channel{
+		Name:   "multi-repeat",
+		Key:    "key-one\nkey-two",
+		Status: common.ChannelStatusEnabled,
+		ChannelInfo: ChannelInfo{
+			IsMultiKey:   true,
+			MultiKeySize: 2,
+		},
+	}
+	require.NoError(t, db.Create(&channel).Error)
+
+	first, err := ApplyAutomaticChannelStatus(channel.Id, "key-one", common.ChannelStatusAutoDisabled, "failure")
+	require.NoError(t, err)
+	assert.True(t, first.Changed())
+	assert.False(t, first.ChannelChanged)
+
+	repeated, err := ApplyAutomaticChannelStatus(channel.Id, "key-one", common.ChannelStatusAutoDisabled, "failure again")
+	require.NoError(t, err)
+	assert.False(t, repeated.Changed())
+	assert.False(t, repeated.ChannelChanged)
+
+	last, err := ApplyAutomaticChannelStatus(channel.Id, "key-two", common.ChannelStatusAutoDisabled, "failure")
+	require.NoError(t, err)
+	assert.True(t, last.ChannelChanged)
+
+	recovered, err := ApplyAutomaticChannelStatus(channel.Id, "key-one", common.ChannelStatusEnabled, "")
+	require.NoError(t, err)
+	assert.True(t, recovered.ChannelChanged)
+
+	repeatedRecovery, err := ApplyAutomaticChannelStatus(channel.Id, "key-one", common.ChannelStatusEnabled, "")
+	require.NoError(t, err)
+	assert.False(t, repeatedRecovery.Changed())
+	assert.False(t, repeatedRecovery.ChannelChanged)
+}
+
 func TestManualStatusUpdateDoesNotPolluteCacheWhenDatabaseWriteFails(t *testing.T) {
 	db := setupChannelStatusTransitionTest(t, true)
 	channel := Channel{Name: "cached", Key: "key", Status: common.ChannelStatusEnabled, Group: "default", Models: "model"}

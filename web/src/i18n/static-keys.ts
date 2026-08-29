@@ -222,6 +222,11 @@ export const STATIC_I18N_KEYS = [
   // Channel Affinity section
   'Channel Affinity',
 
+  // Channel proxy modes
+  'Use system proxy',
+  'Use specified proxy',
+  'Direct connection',
+
   // Models constants
   'Exact Match',
   'Prefix Match',

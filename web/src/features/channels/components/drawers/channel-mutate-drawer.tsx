@@ -277,6 +277,7 @@ const SENSITIVE_FORM_FIELDS = [
   'settings',
   'setting',
   'advanced_custom',
+  'proxy_mode',
   'is_enterprise_account',
   'vertex_key_type',
   'aws_key_type',
@@ -301,6 +302,12 @@ const SENSITIVE_FORM_FIELDS = [
   'upstream_model_update_auto_sync_enabled',
   'upstream_model_update_ignored_models',
 ] satisfies (keyof ChannelFormValues)[]
+
+const CHANNEL_PROXY_MODE_OPTIONS = [
+  { value: 'system', label: 'Use system proxy' },
+  { value: 'custom', label: 'Use specified proxy' },
+  { value: 'direct', label: 'Direct connection' },
+] as const
 
 function readAdvancedSettingsPreference(): boolean {
   if (typeof window === 'undefined') return false
@@ -335,6 +342,7 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.remark?.trim() ||
     values.priority ||
     values.weight ||
+    (values.proxy_mode && values.proxy_mode !== 'system') ||
     values.proxy?.trim() ||
     values.system_prompt?.trim() ||
     values.force_format ||
@@ -749,6 +757,7 @@ export function ChannelMutateDrawer({
   const currentDisableTaskPollingSleep = form.watch(
     'disable_task_polling_sleep'
   )
+  const currentProxyMode = form.watch('proxy_mode') || 'system'
   const currentProxy = form.watch('proxy')
   const currentHttpProtocol = form.watch('http_protocol')
   const currentHttp2ConnectionShards = form.watch('http2_connection_shards')
@@ -1019,6 +1028,7 @@ export function ChannelMutateDrawer({
     currentThinkingToContent ||
     currentPassThroughBodyEnabled ||
     currentDisableTaskPollingSleep ||
+    currentProxyMode !== 'system' ||
     currentProxy?.trim() ||
     currentSystemPrompt?.trim() ||
     currentSystemPromptOverride ||
@@ -1468,13 +1478,15 @@ export function ChannelMutateDrawer({
       base_url: form.getValues('base_url') || '',
       advanced_custom: form.getValues('advanced_custom'),
       header_override: form.getValues('header_override'),
-      proxy: form.getValues('proxy'),
+      proxy:
+        currentProxyMode === 'custom' ? form.getValues('proxy') : undefined,
+      proxy_mode: currentProxyMode,
     })
     if (response.success && response.data) {
       return response.data
     }
     throw new Error(response.message || t('No models fetched from upstream'))
-  }, [canEditSensitive, channelId, form, isEditing, t])
+  }, [canEditSensitive, channelId, currentProxyMode, form, isEditing, t])
 
   // Handle model operations
   const handleFillRelatedModels = useCallback(() => {
@@ -4172,6 +4184,54 @@ export function ChannelMutateDrawer({
 
                             <FormField
                               control={form.control}
+                              name='proxy_mode'
+                              render={({ field }) => (
+                                <FormItem>
+                                  <FormLabel>{t('Proxy Mode')}</FormLabel>
+                                  <Select
+                                    items={CHANNEL_PROXY_MODE_OPTIONS.map(
+                                      (option) => ({
+                                        value: option.value,
+                                        label: t(option.label),
+                                      })
+                                    )}
+                                    value={field.value || 'system'}
+                                    onValueChange={(value) =>
+                                      field.onChange(value || 'system')
+                                    }
+                                  >
+                                    <FormControl>
+                                      <SelectTrigger className='w-full'>
+                                        <SelectValue />
+                                      </SelectTrigger>
+                                    </FormControl>
+                                    <SelectContent alignItemWithTrigger={false}>
+                                      <SelectGroup>
+                                        {CHANNEL_PROXY_MODE_OPTIONS.map(
+                                          (option) => (
+                                            <SelectItem
+                                              key={option.value}
+                                              value={option.value}
+                                            >
+                                              {t(option.label)}
+                                            </SelectItem>
+                                          )
+                                        )}
+                                      </SelectGroup>
+                                    </SelectContent>
+                                  </Select>
+                                  <FormDescription>
+                                    {t(
+                                      'System proxy uses the environment of the server running New API; direct mode bypasses all proxies.'
+                                    )}
+                                  </FormDescription>
+                                  <FormMessage />
+                                </FormItem>
+                              )}
+                            />
+
+                            <FormField
+                              control={form.control}
                               name='proxy'
                               render={({ field }) => (
                                 <FormItem>
@@ -4182,11 +4242,15 @@ export function ChannelMutateDrawer({
                                         'socks5://user:pass@host:port'
                                       )}
                                       {...field}
+                                      disabled={currentProxyMode !== 'custom'}
                                     />
                                   </FormControl>
                                   <FormDescription>
                                     {t(
                                       'Network proxy for this channel (supports HTTP, HTTPS, SOCKS5, and SOCKS5H)'
+                                    )}{' '}
+                                    {t(
+                                      'The saved proxy address is kept when switching modes.'
                                     )}
                                   </FormDescription>
                                   <FormMessage />
@@ -4233,9 +4297,7 @@ export function ChannelMutateDrawer({
                                         <SelectValue />
                                       </SelectTrigger>
                                     </FormControl>
-                                    <SelectContent
-                                      alignItemWithTrigger={false}
-                                    >
+                                    <SelectContent alignItemWithTrigger={false}>
                                       <SelectGroup>
                                         <SelectItem value='auto'>
                                           {t('Auto')}

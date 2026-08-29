@@ -1,6 +1,7 @@
 package ali
 
 import (
+	"net/http"
 	"strings"
 
 	"github.com/QuantumNous/new-api/logger"
@@ -100,7 +101,7 @@ type AliOutput struct {
 	} `json:"choices,omitempty"`
 }
 
-func (o *AliOutput) ChoicesToOpenAIImageDate(c *gin.Context, responseFormat string) []dto.ImageData {
+func (o *AliOutput) ChoicesToOpenAIImageDate(c *gin.Context, responseFormat string, clients ...*http.Client) []dto.ImageData {
 	var imageData []dto.ImageData
 	if len(o.Choices) > 0 {
 		for _, choice := range o.Choices {
@@ -110,7 +111,13 @@ func (o *AliOutput) ChoicesToOpenAIImageDate(c *gin.Context, responseFormat stri
 					if strings.HasPrefix(content.Image, "http") {
 						var b64Json string
 						if responseFormat == "b64_json" {
-							_, b64, err := service.GetImageFromUrl(content.Image)
+							var b64 string
+							var err error
+							if len(clients) > 0 && clients[0] != nil {
+								_, b64, err = service.GetImageFromUrlWithClient(content.Image, clients[0])
+							} else {
+								_, b64, err = service.GetImageFromUrl(content.Image)
+							}
 							if err != nil {
 								logger.LogError(c, "get_image_data_failed: "+err.Error())
 								continue
@@ -133,12 +140,18 @@ func (o *AliOutput) ChoicesToOpenAIImageDate(c *gin.Context, responseFormat stri
 	return imageData
 }
 
-func (o *AliOutput) ResultToOpenAIImageDate(c *gin.Context, responseFormat string) []dto.ImageData {
+func (o *AliOutput) ResultToOpenAIImageDate(c *gin.Context, responseFormat string, clients ...*http.Client) []dto.ImageData {
 	var imageData []dto.ImageData
 	for _, data := range o.Results {
 		var b64Json string
 		if responseFormat == "b64_json" {
-			_, b64, err := service.GetImageFromUrl(data.Url)
+			var b64 string
+			var err error
+			if len(clients) > 0 && clients[0] != nil {
+				_, b64, err = service.GetImageFromUrlWithClient(data.Url, clients[0])
+			} else {
+				_, b64, err = service.GetImageFromUrl(data.Url)
+			}
 			if err != nil {
 				logger.LogError(c, "get_image_data_failed: "+err.Error())
 				continue

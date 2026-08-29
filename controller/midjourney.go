@@ -119,7 +119,13 @@ func runMidjourneyTaskUpdateOnce(ctx context.Context, report func(processed, tot
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("mj-api-secret", midjourneyChannel.Key)
-		resp, err := service.GetHttpClient().Do(req)
+		client, clientErr := service.GetHttpClientForChannelSettings(midjourneyChannel.GetSetting())
+		if clientErr != nil {
+			logger.LogError(ctx, fmt.Sprintf("Get Task create client error: %v", clientErr))
+			cancel()
+			continue
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			logger.LogError(ctx, fmt.Sprintf("Get Task Do req error: %v", err))
 			cancel()

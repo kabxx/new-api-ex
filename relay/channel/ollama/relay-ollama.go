@@ -278,10 +278,34 @@ func ollamaEmbeddingHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *h
 	return usage, nil
 }
 
+// ollamaHTTPClient selects the channel-aware client while preserving the
+// operation-specific timeout used by the management endpoints.
+func ollamaHTTPClient(proxyURL string, timeout time.Duration) (*http.Client, error) {
+	client, err := service.GetHttpClientWithProxy(proxyURL)
+	if err != nil {
+		return nil, err
+	}
+	if timeout <= 0 {
+		return client, nil
+	}
+	copy := *client
+	copy.Timeout = timeout
+	return &copy, nil
+}
+
 func FetchOllamaModels(baseURL, apiKey string) ([]OllamaModel, error) {
+	return FetchOllamaModelsWithProxy(baseURL, apiKey, "")
+}
+
+// FetchOllamaModelsWithProxy fetches the model list using the resolved
+// channel proxy argument. An empty proxy keeps the system/environment mode.
+func FetchOllamaModelsWithProxy(baseURL, apiKey, proxyURL string) ([]OllamaModel, error) {
 	url := fmt.Sprintf("%s/api/tags", baseURL)
 
-	client := &http.Client{}
+	client, err := ollamaHTTPClient(proxyURL, 0)
+	if err != nil {
+		return nil, fmt.Errorf("创建HTTP客户端失败: %v", err)
+	}
 	request, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("创建请求失败: %v", err)
@@ -319,6 +343,12 @@ func FetchOllamaModels(baseURL, apiKey string) ([]OllamaModel, error) {
 
 // 拉取 Ollama 模型 (非流式)
 func PullOllamaModel(baseURL, apiKey, modelName string) error {
+	return PullOllamaModelWithProxy(baseURL, apiKey, modelName, "")
+}
+
+// PullOllamaModelWithProxy pulls an Ollama model using the resolved channel
+// proxy argument.
+func PullOllamaModelWithProxy(baseURL, apiKey, modelName, proxyURL string) error {
 	url := fmt.Sprintf("%s/api/pull", baseURL)
 
 	pullRequest := OllamaPullRequest{
@@ -331,8 +361,9 @@ func PullOllamaModel(baseURL, apiKey, modelName string) error {
 		return fmt.Errorf("序列化请求失败: %v", err)
 	}
 
-	client := &http.Client{
-		Timeout: 30 * 60 * 1000 * time.Millisecond, // 30分钟超时，支持大模型
+	client, err := ollamaHTTPClient(proxyURL, 30*time.Minute)
+	if err != nil {
+		return fmt.Errorf("创建HTTP客户端失败: %v", err)
 	}
 	request, err := http.NewRequest("POST", url, strings.NewReader(string(requestBody)))
 	if err != nil {
@@ -360,6 +391,12 @@ func PullOllamaModel(baseURL, apiKey, modelName string) error {
 
 // 流式拉取 Ollama 模型 (支持进度回调)
 func PullOllamaModelStream(baseURL, apiKey, modelName string, progressCallback func(OllamaPullResponse)) error {
+	return PullOllamaModelStreamWithProxy(baseURL, apiKey, modelName, progressCallback, "")
+}
+
+// PullOllamaModelStreamWithProxy streams an Ollama model pull using the
+// resolved channel proxy argument.
+func PullOllamaModelStreamWithProxy(baseURL, apiKey, modelName string, progressCallback func(OllamaPullResponse), proxyURL string) error {
 	url := fmt.Sprintf("%s/api/pull", baseURL)
 
 	pullRequest := OllamaPullRequest{
@@ -372,8 +409,9 @@ func PullOllamaModelStream(baseURL, apiKey, modelName string, progressCallback f
 		return fmt.Errorf("序列化请求失败: %v", err)
 	}
 
-	client := &http.Client{
-		Timeout: 60 * 60 * 1000 * time.Millisecond, // 1小时超时，支持超大模型
+	client, err := ollamaHTTPClient(proxyURL, time.Hour)
+	if err != nil {
+		return fmt.Errorf("创建HTTP客户端失败: %v", err)
 	}
 	request, err := http.NewRequest("POST", url, strings.NewReader(string(requestBody)))
 	if err != nil {
@@ -437,6 +475,12 @@ func PullOllamaModelStream(baseURL, apiKey, modelName string, progressCallback f
 
 // 删除 Ollama 模型
 func DeleteOllamaModel(baseURL, apiKey, modelName string) error {
+	return DeleteOllamaModelWithProxy(baseURL, apiKey, modelName, "")
+}
+
+// DeleteOllamaModelWithProxy deletes an Ollama model using the resolved
+// channel proxy argument.
+func DeleteOllamaModelWithProxy(baseURL, apiKey, modelName, proxyURL string) error {
 	url := fmt.Sprintf("%s/api/delete", baseURL)
 
 	deleteRequest := OllamaDeleteRequest{
@@ -448,7 +492,10 @@ func DeleteOllamaModel(baseURL, apiKey, modelName string) error {
 		return fmt.Errorf("序列化请求失败: %v", err)
 	}
 
-	client := &http.Client{}
+	client, err := ollamaHTTPClient(proxyURL, 0)
+	if err != nil {
+		return fmt.Errorf("创建HTTP客户端失败: %v", err)
+	}
 	request, err := http.NewRequest("DELETE", url, strings.NewReader(string(requestBody)))
 	if err != nil {
 		return fmt.Errorf("创建请求失败: %v", err)
@@ -474,6 +521,12 @@ func DeleteOllamaModel(baseURL, apiKey, modelName string) error {
 }
 
 func FetchOllamaVersion(baseURL, apiKey string) (string, error) {
+	return FetchOllamaVersionWithProxy(baseURL, apiKey, "")
+}
+
+// FetchOllamaVersionWithProxy fetches the Ollama version using the resolved
+// channel proxy argument.
+func FetchOllamaVersionWithProxy(baseURL, apiKey, proxyURL string) (string, error) {
 	trimmedBase := strings.TrimRight(baseURL, "/")
 	if trimmedBase == "" {
 		return "", fmt.Errorf("baseURL 为空")
@@ -481,7 +534,10 @@ func FetchOllamaVersion(baseURL, apiKey string) (string, error) {
 
 	url := fmt.Sprintf("%s/api/version", trimmedBase)
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client, err := ollamaHTTPClient(proxyURL, 10*time.Second)
+	if err != nil {
+		return "", fmt.Errorf("创建HTTP客户端失败: %v", err)
+	}
 	request, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return "", fmt.Errorf("创建请求失败: %v", err)

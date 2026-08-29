@@ -97,7 +97,18 @@ func zhipu4vImageHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 		case data.B64Image != "":
 			b64 = data.B64Image
 		default:
-			_, downloaded, err := service.GetImageFromUrl(url)
+			var downloaded string
+			var err error
+			if info != nil {
+				client, clientErr := service.GetHttpClientForChannelFetch(info.ChannelSetting)
+				if clientErr != nil {
+					logger.LogError(c, "zhipu_image_client_failed: "+clientErr.Error())
+					continue
+				}
+				_, downloaded, err = service.GetImageFromUrlWithClient(url, client)
+			} else {
+				_, downloaded, err = service.GetImageFromUrl(url)
+			}
 			if err != nil {
 				logger.LogError(c, "zhipu_image_get_b64_failed: "+err.Error())
 				continue

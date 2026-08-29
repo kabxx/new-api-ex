@@ -578,3 +578,54 @@ func TestChannelSettingsValidateHTTPTransport(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "http2_connection_shards")
 }
+
+func TestChannelSettingsEffectiveProxyModePreservesLegacyBehavior(t *testing.T) {
+	tests := []struct {
+		name     string
+		settings ChannelSettings
+		want     ChannelProxyMode
+	}{
+		{name: "legacy empty proxy uses system", settings: ChannelSettings{}, want: ChannelProxyModeSystem},
+		{name: "legacy proxy address uses custom", settings: ChannelSettings{Proxy: "http://proxy.example:8080"}, want: ChannelProxyModeCustom},
+		{name: "explicit system ignores retained address", settings: ChannelSettings{Proxy: "not a proxy", ProxyMode: ChannelProxyModeSystem}, want: ChannelProxyModeSystem},
+		{name: "explicit custom", settings: ChannelSettings{Proxy: "socks5://proxy.example:1080", ProxyMode: ChannelProxyModeCustom}, want: ChannelProxyModeCustom},
+		{name: "explicit direct", settings: ChannelSettings{ProxyMode: ChannelProxyModeDirect}, want: ChannelProxyModeDirect},
+		{name: "mode matching is case insensitive", settings: ChannelSettings{ProxyMode: ChannelProxyMode(" DIRECT ")}, want: ChannelProxyModeDirect},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, tt.settings.EffectiveProxyMode())
+		})
+	}
+}
+
+func TestChannelSettingsValidateProxyMode(t *testing.T) {
+	valid := []ChannelSettings{
+		{},
+		{ProxyMode: ChannelProxyModeSystem},
+		{ProxyMode: ChannelProxyModeDirect, Proxy: "retained"},
+		{ProxyMode: ChannelProxyModeCustom, Proxy: "socks5://proxy.example:1080"},
+	}
+	for _, settings := range valid {
+		require.NoError(t, settings.ValidateProxyMode())
+	}
+
+	err := (ChannelSettings{ProxyMode: ChannelProxyModeCustom}).ValidateProxyMode()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "requires a proxy address")
+
+	err = (ChannelSettings{ProxyMode: ChannelProxyMode("invalid")}).ValidateProxyMode()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid channel proxy mode")
+}
+
+func TestChannelSettingsProxyModeJSONRoundTrip(t *testing.T) {
+	var settings ChannelSettings
+	require.NoError(t, json.Unmarshal([]byte(`{"proxy_mode":"direct","proxy":"retained"}`), &settings))
+	assert.Equal(t, ChannelProxyModeDirect, settings.ProxyMode)
+	assert.Equal(t, ChannelProxyModeDirect, settings.EffectiveProxyMode())
+
+	encoded, err := json.Marshal(settings)
+	require.NoError(t, err)
+	assert.Contains(t, string(encoded), `"proxy_mode":"direct"`)
+}

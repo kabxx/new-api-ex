@@ -41,6 +41,28 @@ func TestChannelValidateSettingsRejectsInvalidHTTPTransport(t *testing.T) {
 	}
 }
 
+func TestChannelValidateSettingsIgnoresRetainedProxyOutsideCustomMode(t *testing.T) {
+	for _, mode := range []dto.ChannelProxyMode{dto.ChannelProxyModeSystem, dto.ChannelProxyModeDirect} {
+		t.Run(string(mode), func(t *testing.T) {
+			channel := &Channel{}
+			channel.SetSetting(dto.ChannelSettings{
+				ProxyMode: mode,
+				Proxy:     "not a proxy URL",
+			})
+			require.NoError(t, channel.ValidateSettings())
+		})
+	}
+}
+
+func TestChannelValidateSettingsRequiresValidCustomProxy(t *testing.T) {
+	channel := &Channel{}
+	channel.SetSetting(dto.ChannelSettings{
+		ProxyMode: dto.ChannelProxyModeCustom,
+		Proxy:     "not a proxy URL",
+	})
+	require.ErrorContains(t, channel.ValidateSettings(), "invalid channel proxy")
+}
+
 func TestAdvancedCustomChannelRequiresModelListRouteOnlyWhenUpdateChecksEnabled(t *testing.T) {
 	inferenceRoute := dto.AdvancedCustomRoute{
 		IncomingPath: "/v1/chat/completions",

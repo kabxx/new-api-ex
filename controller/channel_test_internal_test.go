@@ -59,6 +59,69 @@ func TestValidateChannelProxy(t *testing.T) {
 	}
 }
 
+func TestChannelProxySettingsChangedUsesEffectiveMode(t *testing.T) {
+	tests := []struct {
+		name     string
+		previous dto.ChannelSettings
+		next     dto.ChannelSettings
+		changed  bool
+	}{
+		{
+			name: "retained address system to direct changes effective mode",
+			previous: dto.ChannelSettings{
+				ProxyMode: dto.ChannelProxyModeSystem,
+				Proxy:     "not a proxy URL",
+			},
+			next: dto.ChannelSettings{
+				ProxyMode: dto.ChannelProxyModeDirect,
+				Proxy:     "still not a proxy URL",
+			},
+			changed: true,
+		},
+		{
+			name: "custom to direct changes effective mode",
+			previous: dto.ChannelSettings{
+				ProxyMode: dto.ChannelProxyModeCustom,
+				Proxy:     "http://proxy.example:8080",
+			},
+			next: dto.ChannelSettings{
+				ProxyMode: dto.ChannelProxyModeDirect,
+				Proxy:     "http://proxy.example:8080",
+			},
+			changed: true,
+		},
+		{
+			name: "same custom proxy alias is unchanged",
+			previous: dto.ChannelSettings{
+				ProxyMode: dto.ChannelProxyModeCustom,
+				Proxy:     "http://proxy.example:8080",
+			},
+			next: dto.ChannelSettings{
+				ProxyMode: dto.ChannelProxyModeCustom,
+				Proxy:     "http://proxy.example:8080/",
+			},
+			changed: false,
+		},
+		{
+			name: "legacy custom address to explicit custom same alias is unchanged",
+			previous: dto.ChannelSettings{
+				Proxy: "http://proxy.example:8080",
+			},
+			next: dto.ChannelSettings{
+				ProxyMode: dto.ChannelProxyModeCustom,
+				Proxy:     "http://proxy.example:8080/",
+			},
+			changed: false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.changed, channelProxySettingsChanged(test.previous, test.next))
+		})
+	}
+}
+
 func TestValidateChannelRequiresNewAPIBaseURL(t *testing.T) {
 	tests := []struct {
 		name    string

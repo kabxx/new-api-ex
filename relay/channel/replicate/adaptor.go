@@ -255,7 +255,14 @@ func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycom
 	}
 
 	if wantsBase64 {
-		converted, convErr := downloadImagesToBase64(urls)
+		var imageClient *http.Client
+		if info != nil {
+			imageClient, err = service.GetHttpClientForChannelFetch(info.ChannelSetting)
+			if err != nil {
+				return nil, types.NewError(err, types.ErrorCodeBadResponse)
+			}
+		}
+		converted, convErr := downloadImagesToBase64(urls, imageClient)
 		if convErr != nil {
 			return nil, types.NewError(convErr, types.ErrorCodeBadResponse)
 		}
@@ -299,13 +306,23 @@ func (a *Adaptor) GetChannelName() string {
 	return ChannelName
 }
 
-func downloadImagesToBase64(urls []string) ([]string, error) {
+func downloadImagesToBase64(urls []string, clients ...*http.Client) ([]string, error) {
 	results := make([]string, 0, len(urls))
+	var client *http.Client
+	if len(clients) > 0 {
+		client = clients[0]
+	}
 	for _, url := range urls {
 		if strings.TrimSpace(url) == "" {
 			continue
 		}
-		_, data, err := service.GetImageFromUrl(url)
+		var data string
+		var err error
+		if client != nil {
+			_, data, err = service.GetImageFromUrlWithClient(url, client)
+		} else {
+			_, data, err = service.GetImageFromUrl(url)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("replicate adaptor: failed to download image from %s: %w", url, err)
 		}
@@ -478,7 +495,11 @@ func uploadFileFromForm(c *gin.Context, info *relaycommon.RelayInfo, fieldCandid
 	req.Header.Set("Content-Type", formContentType)
 	req.Header.Set("Authorization", "Bearer "+info.ApiKey)
 
-	resp, err := service.GetHttpClient().Do(req)
+	client, err := service.GetHttpClientForChannelSettings(info.ChannelSetting)
+	if err != nil {
+		return "", fmt.Errorf("replicate adaptor: create http client failed: %w", err)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("replicate adaptor: upload image failed: %w", err)
 	}

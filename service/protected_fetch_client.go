@@ -59,6 +59,16 @@ func newProtectedFetchHTTPClient() *http.Client {
 	return newProtectedFetchHTTPClientWithDialer(nil, nil, nil)
 }
 
+// newDirectProtectedFetchHTTPClient builds the SSRF-protected fetch client
+// with an explicit nil proxy function. Passing a nil function to the generic
+// constructor would intentionally restore http.ProxyFromEnvironment, so the
+// function must be non-nil here.
+func newDirectProtectedFetchHTTPClient() *http.Client {
+	return newProtectedFetchHTTPClientWithProxy(nil, nil, nil, func(*http.Request) (*url.URL, error) {
+		return nil, nil
+	})
+}
+
 func newProtectedFetchHTTPClientWithDialer(resolver ssrfResolver, dialContext func(ctx context.Context, network, address string) (net.Conn, error), getProtection func() (*common.SSRFProtection, bool, error)) *http.Client {
 	return newProtectedFetchHTTPClientWithProxy(resolver, dialContext, getProtection, http.ProxyFromEnvironment)
 }

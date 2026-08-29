@@ -1562,8 +1562,16 @@ func (channel *Channel) ValidateSettings() error {
 			return err
 		}
 	}
-	if _, err := common.ParseProxyURLStrict(channelParams.Proxy); err != nil {
-		return fmt.Errorf("invalid channel proxy: %w", err)
+	if err := channelParams.ValidateProxyMode(); err != nil {
+		return err
+	}
+	// A retained proxy address is intentionally ignored in explicit system or
+	// direct mode. Validate it only when it is effective (including legacy
+	// settings, where a non-empty address implies custom mode).
+	if channelParams.EffectiveProxyMode() == dto.ChannelProxyModeCustom {
+		if _, err := common.ParseProxyURLStrict(channelParams.Proxy); err != nil {
+			return fmt.Errorf("invalid channel proxy: %w", err)
+		}
 	}
 	if err := channelParams.ValidateHTTPTransport(); err != nil {
 		return err

@@ -97,8 +97,12 @@ func uploadDifyFile(c *gin.Context, info *relaycommon.RelayInfo, user string, me
 		req.Header.Set("Content-Type", writer.FormDataContentType())
 		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", info.ApiKey))
 
-		// Send request
-		client := service.GetHttpClient()
+		// Send request through the channel-selected proxy mode.
+		client, err := service.GetHttpClientForChannelSettings(info.ChannelSetting)
+		if err != nil {
+			common.SysLog("failed to create http client: " + err.Error())
+			return nil
+		}
 		resp, err := client.Do(req)
 		if err != nil {
 			common.SysLog("failed to send request: " + err.Error())

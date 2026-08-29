@@ -14,6 +14,7 @@ type ChannelSettings struct {
 	ForceFormat            bool   `json:"force_format,omitempty"`
 	ThinkingToContent      bool   `json:"thinking_to_content,omitempty"`
 	Proxy                  string `json:"proxy"`
+	ProxyMode              ChannelProxyMode `json:"proxy_mode,omitempty"`
 	PassThroughBodyEnabled bool   `json:"pass_through_body_enabled,omitempty"`
 	SystemPrompt           string `json:"system_prompt,omitempty"`
 	SystemPromptOverride   bool   `json:"system_prompt_override,omitempty"`
@@ -23,6 +24,55 @@ type ChannelSettings struct {
 	// HTTP2ConnectionShards spreads HTTP/2 traffic across N independent transports
 	// (1-8). Zero/unset means 1. Ignored when HTTPProtocol is "http1".
 	HTTP2ConnectionShards int `json:"http2_connection_shards,omitempty"`
+}
+
+// ChannelProxyMode controls how outbound requests for a channel connect to
+// the upstream provider. An empty mode preserves legacy behavior: a non-empty
+// proxy address uses that proxy, while an empty address uses the process
+// environment proxy.
+type ChannelProxyMode string
+
+const (
+	ChannelProxyModeSystem ChannelProxyMode = "system"
+	ChannelProxyModeCustom ChannelProxyMode = "custom"
+	ChannelProxyModeDirect ChannelProxyMode = "direct"
+)
+
+// EffectiveProxyMode resolves an explicitly configured mode and keeps old
+// channel settings compatible when proxy_mode was not persisted.
+func (s ChannelSettings) EffectiveProxyMode() ChannelProxyMode {
+	switch strings.ToLower(strings.TrimSpace(string(s.ProxyMode))) {
+	case string(ChannelProxyModeSystem):
+		return ChannelProxyModeSystem
+	case string(ChannelProxyModeCustom):
+		return ChannelProxyModeCustom
+	case string(ChannelProxyModeDirect):
+		return ChannelProxyModeDirect
+	}
+	if strings.TrimSpace(s.Proxy) != "" {
+		return ChannelProxyModeCustom
+	}
+	return ChannelProxyModeSystem
+}
+
+// ValidateProxyMode validates an explicitly persisted mode and requires an
+// address for custom mode. An omitted mode remains valid for legacy settings.
+func (s ChannelSettings) ValidateProxyMode() error {
+	rawMode := strings.ToLower(strings.TrimSpace(string(s.ProxyMode)))
+	if rawMode == "" {
+		return nil
+	}
+	switch ChannelProxyMode(rawMode) {
+	case ChannelProxyModeSystem, ChannelProxyModeDirect:
+		return nil
+	case ChannelProxyModeCustom:
+		if strings.TrimSpace(s.Proxy) == "" {
+			return fmt.Errorf("channel proxy mode custom requires a proxy address")
+		}
+		return nil
+	default:
+		return fmt.Errorf("invalid channel proxy mode: %s", s.ProxyMode)
+	}
 }
 
 const (

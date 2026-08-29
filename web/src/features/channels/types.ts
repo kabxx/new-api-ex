@@ -79,10 +79,15 @@ export type Channel = z.infer<typeof channelSchema>
 // Channel Settings Types
 // ============================================================================
 
+export const CHANNEL_PROXY_MODES = ['system', 'custom', 'direct'] as const
+
+export type ChannelProxyMode = (typeof CHANNEL_PROXY_MODES)[number]
+
 export interface ChannelSettings {
   force_format?: boolean
   thinking_to_content?: boolean
   proxy?: string
+  proxy_mode?: ChannelProxyMode
   pass_through_body_enabled?: boolean
   system_prompt?: string
   system_prompt_override?: boolean
@@ -361,6 +366,7 @@ export interface ChannelFormData {
   header_override?: string
   settings?: string
   other?: string
+  proxy_mode?: ChannelProxyMode
   // Multi-key specific
   multi_key_mode?: 'single' | 'batch' | 'multi_to_single'
   multi_key_type?: 'random' | 'polling'

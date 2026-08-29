@@ -24,7 +24,11 @@ import {
   ERROR_MESSAGES,
   MODEL_FETCHABLE_TYPES,
 } from '../constants'
-import type { Channel } from '../types'
+import {
+  CHANNEL_PROXY_MODES,
+  type Channel,
+  type ChannelProxyMode,
+} from '../types'
 import {
   CHANNEL_TYPE_ADVANCED_CUSTOM,
   advancedCustomConfigUsesRelativeUpstreamPath,
@@ -193,6 +197,24 @@ function addRequiredIssue(
   })
 }
 
+export function resolveChannelProxyMode(
+  rawMode: unknown,
+  proxy: string | undefined
+): ChannelProxyMode {
+  const normalizedMode =
+    typeof rawMode === 'string' ? rawMode.trim().toLowerCase() : ''
+  if (
+    normalizedMode === 'system' ||
+    normalizedMode === 'custom' ||
+    normalizedMode === 'direct'
+  ) {
+    return normalizedMode
+  }
+
+  if (proxy?.trim()) return 'custom'
+  return 'system'
+}
+
 export const channelFormSchema = z
   .object({
     name: z.string().min(1, ERROR_MESSAGES.REQUIRED_NAME),
@@ -250,12 +272,10 @@ export const channelFormSchema = z
     batch_add_set_key_prefix_2_name: z.boolean().optional(),
     key_mode: z.enum(['append', 'replace']).optional(), // For editing multi-key channels
     // Channel extra settings (stored in setting JSON, not sent directly)
+    proxy_mode: z.enum(CHANNEL_PROXY_MODES).optional(),
     force_format: z.boolean().optional(),
     thinking_to_content: z.boolean().optional(),
-    proxy: z
-      .string()
-      .optional()
-      .refine(isOptionalProxyURL, ERROR_MESSAGES.INVALID_PROXY),
+    proxy: z.string().optional(),
     http_protocol: z.enum(['auto', 'http1']).optional(),
     http2_connection_shards: z.number().int().optional(),
     pass_through_body_enabled: z.boolean().optional(),
@@ -361,6 +381,23 @@ export const channelFormSchema = z
       )
     }
 
+    const proxyMode = resolveChannelProxyMode(data.proxy_mode, data.proxy)
+    if (proxyMode === 'custom') {
+      if (!data.proxy?.trim()) {
+        addRequiredIssue(
+          ctx,
+          'proxy',
+          'A proxy address is required when using a specified proxy'
+        )
+      } else if (!isOptionalProxyURL(data.proxy)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['proxy'],
+          message: ERROR_MESSAGES.INVALID_PROXY,
+        })
+      }
+    }
+
     if (
       data.type === 41 &&
       data.vertex_key_type === 'api_key' &&
@@ -425,6 +462,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   batch_add_set_key_prefix_2_name: false,
   key_mode: 'append',
   // Channel extra settings
+  proxy_mode: 'system',
   force_format: false,
   thinking_to_content: false,
   proxy: '',
@@ -465,6 +503,7 @@ export function transformChannelToFormDefaults(
 ): ChannelFormValues {
   // Parse channel extra settings from setting field
   let extraSettings = {
+    proxy_mode: 'system' as ChannelProxyMode,
     force_format: false,
     thinking_to_content: false,
     proxy: '',
@@ -478,17 +517,18 @@ export function transformChannelToFormDefaults(
   if (channel.setting) {
     try {
       const parsed = JSON.parse(channel.setting)
+      const proxy = typeof parsed.proxy === 'string' ? parsed.proxy : ''
       const protocol = normalizeHttpProtocol(parsed.http_protocol)
       const shards = normalizeHttp2ConnectionShards(
         parsed.http2_connection_shards
       )
       extraSettings = {
+        proxy_mode: resolveChannelProxyMode(parsed.proxy_mode, proxy),
         force_format: parsed.force_format || false,
         thinking_to_content: parsed.thinking_to_content || false,
-        proxy: parsed.proxy || '',
+        proxy,
         http_protocol: protocol,
-        http2_connection_shards:
-          protocol === HTTP_PROTOCOL_HTTP1 ? 1 : shards,
+        http2_connection_shards: protocol === HTTP_PROTOCOL_HTTP1 ? 1 : shards,
         pass_through_body_enabled: parsed.pass_through_body_enabled || false,
         system_prompt: parsed.system_prompt || '',
         system_prompt_override: parsed.system_prompt_override || false,
@@ -602,10 +642,12 @@ export function transformChannelToFormDefaults(
  * Build the setting JSON string from form extra settings
  */
 export function buildSettingJSON(formData: ChannelFormValues): string {
+  const proxy = formData.proxy?.trim() || ''
   const settingObj: Record<string, unknown> = {
     force_format: formData.force_format || false,
     thinking_to_content: formData.thinking_to_content || false,
-    proxy: formData.proxy?.trim() || '',
+    proxy,
+    proxy_mode: resolveChannelProxyMode(formData.proxy_mode, proxy),
     pass_through_body_enabled: formData.pass_through_body_enabled || false,
     system_prompt: formData.system_prompt || '',
     system_prompt_override: formData.system_prompt_override || false,

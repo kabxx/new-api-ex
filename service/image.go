@@ -71,6 +71,32 @@ func GetImageFromUrl(url string) (mimeType string, data string, err error) {
 	if err != nil {
 		return "", "", fmt.Errorf("failed to download image: %w", err)
 	}
+	return decodeImageResponse(resp)
+}
+
+// GetImageFromUrlWithClient downloads an image through the supplied client.
+// It is used by channel-owned result paths that must honor the channel proxy
+// mode while retaining the same URL, MIME type, and size checks as
+// GetImageFromUrl. The URL is validated before the request so a custom proxy
+// cannot turn this helper into an unrestricted fetch primitive.
+func GetImageFromUrlWithClient(url string, client *http.Client) (mimeType string, data string, err error) {
+	if err := ValidateSSRFProtectedFetchURL(url); err != nil {
+		return "", "", fmt.Errorf("request reject: %w", err)
+	}
+	if client == nil {
+		client = GetSSRFProtectedHTTPClient()
+	}
+	resp, err := client.Get(url)
+	if err != nil {
+		return "", "", fmt.Errorf("failed to download image: %w", err)
+	}
+	return decodeImageResponse(resp)
+}
+
+func decodeImageResponse(resp *http.Response) (mimeType string, data string, err error) {
+	if resp == nil {
+		return "", "", errors.New("failed to download image: empty response")
+	}
 	defer resp.Body.Close()
 
 	// Check HTTP status code
