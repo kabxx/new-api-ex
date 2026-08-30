@@ -5289,7 +5289,7 @@
     "Missing usage or zero total tokens is treated as a channel failure.": "Missing usage or zero total tokens is treated as a channel failure.",
     "Availability email notifications": "Availability email notifications",
     "Email on availability changes": "Email on availability changes",
-    "Notify when the system changes between having at least one enabled channel and having none. Health checks, automatic disable or recovery, and manual switches are included; unchanged states are not repeated.": "Notify when the system changes between having at least one enabled channel and having none. Health checks, automatic disable or recovery, and manual switches are included; unchanged states are not repeated.",
+    "Notify when the system changes between having at least one enabled channel and having none. Health checks, automatic disable or recovery, and manual switches are included; unchanged states are not repeated.": "Notify when an individual channel changes between having at least one available downstream and having none. Health checks, automatic disable or recovery, and manual switches are included; unchanged channel states are not repeated.",
     "Notification recipients": "Notification recipients",
     "{{count}} valid recipients. SMTP is configured under System settings -> Operations -> Email.": "{{count}} valid recipients. SMTP is configured under System settings -> Operations -> Email.",
     "{{valid}} valid recipients; {{invalid}} invalid. SMTP is configured under System settings -> Operations -> Email.": "{{valid}} valid recipients; {{invalid}} invalid. SMTP is configured under System settings -> Operations -> Email.",

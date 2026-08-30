@@ -5289,7 +5289,7 @@
     "Missing usage or zero total tokens is treated as a channel failure.": "Thiếu usage hoặc tổng token bằng 0 được coi là lỗi kênh.",
     "Availability email notifications": "Thông báo email về tính khả dụng",
     "Email on availability changes": "Gửi email khi tính khả dụng thay đổi",
-    "Notify when the system changes between having at least one enabled channel and having none. Health checks, automatic disable or recovery, and manual switches are included; unchanged states are not repeated.": "Thông báo khi toàn hệ thống chuyển giữa trạng thái có ít nhất một kênh được bật và không còn kênh nào được bật. Bao gồm thay đổi do kiểm tra tình trạng, tự động vô hiệu hóa hoặc khôi phục và bật tắt thủ công; không gửi lặp lại khi trạng thái không đổi.",
+    "Notify when the system changes between having at least one enabled channel and having none. Health checks, automatic disable or recovery, and manual switches are included; unchanged states are not repeated.": "Thông báo khi từng kênh chuyển giữa trạng thái có ít nhất một hạ nguồn khả dụng và không có hạ nguồn nào khả dụng. Bao gồm thay đổi do kiểm tra tình trạng, tự động vô hiệu hóa hoặc khôi phục và bật tắt thủ công; không gửi lặp lại khi trạng thái của kênh không đổi.",
     "Notification recipients": "Người nhận thông báo",
     "{{count}} valid recipients. SMTP is configured under System settings -> Operations -> Email.": "Có {{count}} người nhận hợp lệ. SMTP được cấu hình tại Cài đặt hệ thống -> Vận hành -> Email.",
     "{{valid}} valid recipients; {{invalid}} invalid. SMTP is configured under System settings -> Operations -> Email.": "Có {{valid}} người nhận hợp lệ và {{invalid}} địa chỉ không hợp lệ. SMTP được cấu hình tại Cài đặt hệ thống -> Vận hành -> Email.",

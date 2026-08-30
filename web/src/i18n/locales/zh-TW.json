@@ -5289,7 +5289,7 @@
     "Missing usage or zero total tokens is treated as a channel failure.": "缺少 usage 或總 token 為 0 時，按渠道失敗處理。",
     "Availability email notifications": "可用性電郵通知",
     "Email on availability changes": "可用性變更時傳送電郵",
-    "Notify when the system changes between having at least one enabled channel and having none. Health checks, automatic disable or recovery, and manual switches are included; unchanged states are not repeated.": "當整個系統在至少一個已啟用渠道與沒有已啟用渠道之間變化時傳送通知。健康檢查、自動停用或恢復和人工啟停造成的變化均包含在內；狀態不變時不會重複傳送。",
+    "Notify when the system changes between having at least one enabled channel and having none. Health checks, automatic disable or recovery, and manual switches are included; unchanged states are not repeated.": "當單個渠道在至少一個下游可用與所有下游不可用之間切換時傳送通知。健康檢查、自動停用或恢復和人工啟停造成的變化均包含在內；渠道狀態不變時不會重複傳送。",
     "Notification recipients": "通知收件人",
     "{{count}} valid recipients. SMTP is configured under System settings -> Operations -> Email.": "已識別 {{count}} 個有效收件人。SMTP 沿用「系統設定 -> 維運 -> 電郵」中的設定。",
     "{{valid}} valid recipients; {{invalid}} invalid. SMTP is configured under System settings -> Operations -> Email.": "已識別 {{valid}} 個有效收件人，另有 {{invalid}} 個地址無效。SMTP 沿用「系統設定 -> 維運 -> 電郵」中的設定。",

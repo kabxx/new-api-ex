@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"html"
 	"strings"
@@ -43,8 +44,9 @@ type ChannelAvailabilityEmailResult struct {
 }
 
 type ChannelAvailabilityEvaluation struct {
-	Transition *model.ChannelAvailabilityTransition
-	Deliveries []ChannelAvailabilityEmailResult
+	Transition  *model.ChannelAvailabilityTransition
+	Transitions []*model.ChannelAvailabilityTransition
+	Deliveries  []ChannelAvailabilityEmailResult
 }
 
 var sendChannelAvailabilityEmail = common.SendEmail
@@ -72,35 +74,158 @@ func EvaluateChannelAvailability(source string, related []ChannelAvailabilityRel
 	if err != nil {
 		return ChannelAvailabilityEvaluation{}, err
 	}
-	if len(related) > maxAvailabilityRelatedChannels {
-		related = append([]ChannelAvailabilityRelatedChannel(nil), related[:maxAvailabilityRelatedChannels]...)
+	legacyRelated := related
+	if len(legacyRelated) > maxAvailabilityRelatedChannels {
+		legacyRelated = append([]ChannelAvailabilityRelatedChannel(nil), legacyRelated[:maxAvailabilityRelatedChannels]...)
 	}
-	relatedJSON, err := common.Marshal(related)
-	if err != nil {
-		return ChannelAvailabilityEvaluation{}, err
+
+	// Databases created before the per-channel table was introduced still need
+	// to be readable while the normal migration is pending. Keep the old
+	// aggregate evaluator as a compatibility path; all migrated databases use
+	// the channel-by-channel path below.
+	if !model.ChannelAvailabilityNotificationStorageAvailable() {
+		relatedJSON, marshalErr := common.Marshal(legacyRelated)
+		if marshalErr != nil {
+			return ChannelAvailabilityEvaluation{}, marshalErr
+		}
+		event, reconcileErr := model.ReconcileChannelAvailabilityNotification(model.ChannelAvailabilityNotificationInput{
+			Notify:              setting.ChannelAvailabilityNotifyEnabled,
+			Source:              source,
+			RelatedChannelsJSON: string(relatedJSON),
+			RecipientsJSON:      string(recipientsJSON),
+		})
+		if reconcileErr != nil {
+			return ChannelAvailabilityEvaluation{}, reconcileErr
+		}
+		result := ChannelAvailabilityEvaluation{}
+		if event != nil {
+			result.Transition = transitionFromAvailabilityEvent(event)
+			result.Transitions = []*model.ChannelAvailabilityTransition{result.Transition}
+			wakeChannelAvailabilityNotificationWorker()
+		}
+		deliveries, drainErr := DrainChannelAvailabilityNotificationEvents()
+		if drainErr != nil {
+			return result, drainErr
+		}
+		if event != nil {
+			result.Deliveries = deliveries[event.ID]
+		}
+		return result, nil
 	}
-	event, err := model.ReconcileChannelAvailabilityNotification(model.ChannelAvailabilityNotificationInput{
-		Notify:              setting.ChannelAvailabilityNotifyEnabled,
-		Source:              source,
-		RelatedChannelsJSON: string(relatedJSON),
-		RecipientsJSON:      string(recipientsJSON),
-	})
-	if err != nil {
-		return ChannelAvailabilityEvaluation{}, err
+
+	scanAll := len(related) == 0
+	channels := availabilityEvaluationChannels(related)
+	if scanAll {
+		ids, idsErr := model.GetChannelAvailabilityChannelIDs()
+		if idsErr != nil {
+			return ChannelAvailabilityEvaluation{}, idsErr
+		}
+		channels = make([]ChannelAvailabilityRelatedChannel, 0, len(ids))
+		for _, id := range ids {
+			channels = append(channels, ChannelAvailabilityRelatedChannel{ID: id})
+		}
 	}
+
 	result := ChannelAvailabilityEvaluation{}
-	if event != nil {
-		result.Transition = transitionFromAvailabilityEvent(event)
+	events := make([]*model.ChannelAvailabilityNotificationEvent, 0, len(channels))
+	var firstErr error
+	for _, channel := range channels {
+		if channel.ID <= 0 {
+			continue
+		}
+		relatedJSON, marshalErr := common.Marshal([]ChannelAvailabilityRelatedChannel{channel})
+		if marshalErr != nil {
+			if firstErr == nil {
+				firstErr = marshalErr
+			}
+			continue
+		}
+		event, reconcileErr := model.ReconcileChannelAvailabilityNotification(model.ChannelAvailabilityNotificationInput{
+			ChannelID:           channel.ID,
+			ChannelName:         channel.Name,
+			Notify:              setting.ChannelAvailabilityNotifyEnabled,
+			Source:              source,
+			RelatedChannelsJSON: string(relatedJSON),
+			RecipientsJSON:      string(recipientsJSON),
+		})
+		if reconcileErr != nil {
+			// A concurrently running migration can briefly make the new table
+			// unavailable. Fall back to the legacy evaluator rather than losing a
+			// state change; other errors are returned after already queued events
+			// have been drained.
+			if errors.Is(reconcileErr, model.ErrChannelAvailabilityChannelStateUnavailable) {
+				legacyJSON, legacyErr := common.Marshal(legacyRelated)
+				if legacyErr == nil {
+					legacyEvent, legacyReconcileErr := model.ReconcileChannelAvailabilityNotification(model.ChannelAvailabilityNotificationInput{
+						Notify:              setting.ChannelAvailabilityNotifyEnabled,
+						Source:              source,
+						RelatedChannelsJSON: string(legacyJSON),
+						RecipientsJSON:      string(recipientsJSON),
+					})
+					if legacyReconcileErr == nil {
+						if legacyEvent != nil {
+							events = append(events, legacyEvent)
+							transition := transitionFromAvailabilityEvent(legacyEvent)
+							result.Transitions = append(result.Transitions, transition)
+							if result.Transition == nil {
+								result.Transition = transition
+							}
+						}
+						continue
+					}
+					reconcileErr = legacyReconcileErr
+				}
+			}
+			if firstErr == nil {
+				firstErr = reconcileErr
+			}
+			continue
+		}
+		if event != nil {
+			events = append(events, event)
+			transition := transitionFromAvailabilityEvent(event)
+			result.Transitions = append(result.Transitions, transition)
+			if result.Transition == nil {
+				result.Transition = transition
+			}
+		}
+	}
+	if len(events) > 0 {
 		wakeChannelAvailabilityNotificationWorker()
 	}
 	deliveries, err := DrainChannelAvailabilityNotificationEvents()
 	if err != nil {
 		return result, err
 	}
-	if event != nil {
-		result.Deliveries = deliveries[event.ID]
+	for _, event := range events {
+		result.Deliveries = append(result.Deliveries, deliveries[event.ID]...)
+	}
+	if firstErr != nil {
+		return result, firstErr
 	}
 	return result, nil
+}
+
+func availabilityEvaluationChannels(related []ChannelAvailabilityRelatedChannel) []ChannelAvailabilityRelatedChannel {
+	if len(related) == 0 {
+		return nil
+	}
+	channels := make([]ChannelAvailabilityRelatedChannel, 0, len(related))
+	seen := make(map[int]int, len(related))
+	for _, channel := range related {
+		if channel.ID <= 0 {
+			continue
+		}
+		if index, ok := seen[channel.ID]; ok {
+			if channels[index].Name == "" && channel.Name != "" {
+				channels[index].Name = channel.Name
+			}
+			continue
+		}
+		seen[channel.ID] = len(channels)
+		channels = append(channels, channel)
+	}
+	return channels
 }
 
 func transitionFromAvailabilityEvent(event *model.ChannelAvailabilityNotificationEvent) *model.ChannelAvailabilityTransition {
@@ -108,6 +233,8 @@ func transitionFromAvailabilityEvent(event *model.ChannelAvailabilityNotificatio
 		FromAvailable: event.FromAvailable,
 		ToAvailable:   event.ToAvailable,
 		Snapshot: model.ChannelAvailabilitySnapshot{
+			ChannelID:    event.ChannelID,
+			ChannelName:  event.ChannelName,
 			Available:    event.ToAvailable,
 			EnabledCount: event.EnabledCount,
 			TotalCount:   event.TotalCount,
@@ -255,9 +382,19 @@ func deliverChannelAvailabilityEmails(recipients []string, subject, content stri
 }
 
 func buildChannelAvailabilityEmail(transition *model.ChannelAvailabilityTransition, source string, related []ChannelAvailabilityRelatedChannel, test bool, occurredAt time.Time) (string, string) {
+	channelScoped := transition != nil && transition.Snapshot.ChannelID > 0
 	stateLabel := "所有路由不可用"
 	stateDescription := "系统当前没有处于启用状态的渠道，请尽快检查渠道配置和上游服务。"
-	if transition.ToAvailable {
+	if channelScoped {
+		channelName := transition.Snapshot.ChannelName
+		if transition.ToAvailable {
+			stateLabel = fmt.Sprintf("渠道「%s」已恢复可用", channelName)
+			stateDescription = fmt.Sprintf("渠道「%s」（#%d）已恢复至少一个可用下游。", channelName, transition.Snapshot.ChannelID)
+		} else {
+			stateLabel = fmt.Sprintf("渠道「%s」全部下游不可用", channelName)
+			stateDescription = fmt.Sprintf("渠道「%s」（#%d）的所有下游均不可用，请尽快检查。", channelName, transition.Snapshot.ChannelID)
+		}
+	} else if transition.ToAvailable {
 		stateLabel = "路由已恢复"
 		stateDescription = "系统已恢复至少一个处于启用状态的渠道。"
 	}
@@ -290,17 +427,33 @@ func buildChannelAvailabilityEmail(transition *model.ChannelAvailabilityTransiti
 		channelList.WriteString("</ul>")
 	}
 
-	content := fmt.Sprintf(
-		"<h2>%s</h2><p>%s</p><table><tr><td>系统</td><td>%s</td></tr><tr><td>发生时间</td><td>%s</td></tr><tr><td>当前启用渠道</td><td>%d</td></tr><tr><td>渠道总数</td><td>%d</td></tr><tr><td>触发来源</td><td>%s</td></tr></table>%s",
-		html.EscapeString(stateLabel),
-		html.EscapeString(stateDescription),
-		html.EscapeString(common.SystemName),
-		html.EscapeString(occurredAt.Format(time.RFC1123Z)),
-		transition.Snapshot.EnabledCount,
-		transition.Snapshot.TotalCount,
-		html.EscapeString(channelAvailabilitySourceLabel(source)),
-		channelList.String(),
-	)
+	var content string
+	if channelScoped {
+		content = fmt.Sprintf(
+			"<h2>%s</h2><p>%s</p><table><tr><td>系统</td><td>%s</td></tr><tr><td>渠道</td><td>#%d %s</td></tr><tr><td>发生时间</td><td>%s</td></tr><tr><td>当前可用下游</td><td>%d</td></tr><tr><td>下游总数</td><td>%d</td></tr><tr><td>触发来源</td><td>%s</td></tr></table>",
+			html.EscapeString(stateLabel),
+			html.EscapeString(stateDescription),
+			html.EscapeString(common.SystemName),
+			transition.Snapshot.ChannelID,
+			html.EscapeString(transition.Snapshot.ChannelName),
+			html.EscapeString(occurredAt.Format(time.RFC1123Z)),
+			transition.Snapshot.EnabledCount,
+			transition.Snapshot.TotalCount,
+			html.EscapeString(channelAvailabilitySourceLabel(source)),
+		)
+	} else {
+		content = fmt.Sprintf(
+			"<h2>%s</h2><p>%s</p><table><tr><td>系统</td><td>%s</td></tr><tr><td>发生时间</td><td>%s</td></tr><tr><td>当前启用渠道</td><td>%d</td></tr><tr><td>渠道总数</td><td>%d</td></tr><tr><td>触发来源</td><td>%s</td></tr></table>%s",
+			html.EscapeString(stateLabel),
+			html.EscapeString(stateDescription),
+			html.EscapeString(common.SystemName),
+			html.EscapeString(occurredAt.Format(time.RFC1123Z)),
+			transition.Snapshot.EnabledCount,
+			transition.Snapshot.TotalCount,
+			html.EscapeString(channelAvailabilitySourceLabel(source)),
+			channelList.String(),
+		)
+	}
 	return subject, content
 }
 
