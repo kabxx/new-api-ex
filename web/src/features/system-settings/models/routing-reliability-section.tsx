@@ -80,6 +80,7 @@ import {
   classifyAvailabilityTestResponse,
   formatAvailabilityRecipientInput,
   getAvailabilityRecipientInputState,
+  hasEnabledAvailabilityNotificationScope,
   normalizeAvailabilityNotificationFormValues,
   normalizeAvailabilityRecipientOption,
 } from './channel-availability-notification'
@@ -162,12 +163,16 @@ const createRoutingReliabilitySchema = (
               translateValidationMessage
             ),
             channel_availability_notify_enabled: z.boolean(),
+            channel_group_availability_notify_enabled: z.boolean(),
             channel_availability_notify_recipients: recipientInputSchema,
           })
         )
         .superRefine((values, ctx) => {
           if (
-            values.channel_availability_notify_enabled &&
+            hasEnabledAvailabilityNotificationScope(
+              values.channel_availability_notify_enabled,
+              values.channel_group_availability_notify_enabled
+            ) &&
             getAvailabilityRecipientInputState(
               values.channel_availability_notify_recipients
             ).recipients.length === 0
@@ -250,6 +255,7 @@ type RoutingReliabilitySectionProps = {
     'monitor_setting.auto_disable_rate_min_samples': number
     'monitor_setting.auto_disable_rate_threshold_percent': number
     'monitor_setting.channel_availability_notify_enabled': boolean
+    'monitor_setting.channel_group_availability_notify_enabled': boolean
     'monitor_setting.channel_availability_notify_recipients': unknown
   }
 }
@@ -291,6 +297,7 @@ type NormalizedRoutingReliabilityValues = {
   'monitor_setting.auto_disable_rate_min_samples': number
   'monitor_setting.auto_disable_rate_threshold_percent': number
   'monitor_setting.channel_availability_notify_enabled': boolean
+  'monitor_setting.channel_group_availability_notify_enabled': boolean
   'monitor_setting.channel_availability_notify_recipients': string
 }
 
@@ -387,6 +394,9 @@ const buildFormDefaults = (
       DEFAULT_AUTO_DISABLE_POLICY.rateThresholdPercent,
     channel_availability_notify_enabled:
       defaults['monitor_setting.channel_availability_notify_enabled'] ?? false,
+    channel_group_availability_notify_enabled:
+      defaults['monitor_setting.channel_group_availability_notify_enabled'] ??
+      false,
     channel_availability_notify_recipients: formatAvailabilityRecipientInput(
       defaults['monitor_setting.channel_availability_notify_recipients']
     ),
@@ -469,6 +479,9 @@ const normalizeDefaults = (
     DEFAULT_AUTO_DISABLE_POLICY.rateThresholdPercent,
   'monitor_setting.channel_availability_notify_enabled':
     defaults['monitor_setting.channel_availability_notify_enabled'] ?? false,
+  'monitor_setting.channel_group_availability_notify_enabled':
+    defaults['monitor_setting.channel_group_availability_notify_enabled'] ??
+    false,
   'monitor_setting.channel_availability_notify_recipients': JSON.stringify(
     normalizeAvailabilityRecipientOption(
       defaults['monitor_setting.channel_availability_notify_recipients']
@@ -481,6 +494,7 @@ const normalizeFormValues = (
 ): NormalizedRoutingReliabilityValues => {
   const availabilityNotification = normalizeAvailabilityNotificationFormValues(
     values.monitor_setting.channel_availability_notify_enabled,
+    values.monitor_setting.channel_group_availability_notify_enabled,
     values.monitor_setting.channel_availability_notify_recipients
   )
 
@@ -541,7 +555,9 @@ const normalizeFormValues = (
     'monitor_setting.auto_disable_rate_threshold_percent':
       values.monitor_setting.auto_disable_rate_threshold_percent,
     'monitor_setting.channel_availability_notify_enabled':
-      availabilityNotification.enabled,
+      availabilityNotification.channelEnabled,
+    'monitor_setting.channel_group_availability_notify_enabled':
+      availabilityNotification.groupEnabled,
     'monitor_setting.channel_availability_notify_recipients': JSON.stringify(
       availabilityNotification.recipients
     ),
@@ -595,6 +611,13 @@ export function RoutingReliabilitySection({
   )
   const availabilityNotifyEnabled = form.watch(
     'monitor_setting.channel_availability_notify_enabled'
+  )
+  const groupAvailabilityNotifyEnabled = form.watch(
+    'monitor_setting.channel_group_availability_notify_enabled'
+  )
+  const anyAvailabilityNotifyEnabled = hasEnabledAvailabilityNotificationScope(
+    availabilityNotifyEnabled,
+    groupAvailabilityNotifyEnabled
   )
   const availabilityRecipientInput = form.watch(
     'monitor_setting.channel_availability_notify_recipients'
@@ -1377,19 +1400,17 @@ export function RoutingReliabilitySection({
               <h5 className='text-sm font-medium'>
                 {t('Availability email notifications')}
               </h5>
-              <div className='grid min-w-0 gap-4 lg:grid-cols-3'>
+              <div className='grid min-w-0 gap-4 lg:grid-cols-2'>
                 <FormField
                   control={form.control}
                   name='monitor_setting.channel_availability_notify_enabled'
                   render={({ field }) => (
-                    <SettingsSwitchItem className='lg:col-span-3'>
+                    <SettingsSwitchItem>
                       <SettingsSwitchContent>
-                        <FormLabel>
-                          {t('Email on availability changes')}
-                        </FormLabel>
+                        <FormLabel>{t('Per-channel notifications')}</FormLabel>
                         <FormDescription>
                           {t(
-                            'Notify when the system changes between having at least one enabled channel and having none. Health checks, automatic disable or recovery, and manual switches are included; unchanged states are not repeated.'
+                            'Notify when an individual channel changes between having at least one available downstream and having none. Health checks, automatic disable or recovery, and manual switches are included; unchanged channel states are not repeated.'
                           )}
                         </FormDescription>
                       </SettingsSwitchContent>
@@ -1403,12 +1424,35 @@ export function RoutingReliabilitySection({
                   )}
                 />
 
-                {availabilityNotifyEnabled ? (
+                <FormField
+                  control={form.control}
+                  name='monitor_setting.channel_group_availability_notify_enabled'
+                  render={({ field }) => (
+                    <SettingsSwitchItem>
+                      <SettingsSwitchContent>
+                        <FormLabel>{t('Per-group notifications')}</FormLabel>
+                        <FormDescription>
+                          {t(
+                            'Notify when every channel in a group becomes unavailable or when the first channel in that group recovers. The email lists group members and marks the channels that triggered the change.'
+                          )}
+                        </FormDescription>
+                      </SettingsSwitchContent>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                    </SettingsSwitchItem>
+                  )}
+                />
+
+                {anyAvailabilityNotifyEnabled ? (
                   <FormField
                     control={form.control}
                     name='monitor_setting.channel_availability_notify_recipients'
                     render={({ field }) => (
-                      <FormItem className='lg:col-span-3'>
+                      <FormItem className='lg:col-span-2'>
                         <FormLabel>{t('Notification recipients')}</FormLabel>
                         <FormControl>
                           <Textarea

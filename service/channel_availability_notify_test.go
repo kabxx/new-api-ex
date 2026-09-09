@@ -18,6 +18,14 @@ import (
 )
 
 func setupChannelAvailabilityNotificationTest(t *testing.T, enabled bool, recipients []string) {
+	setupChannelAvailabilityNotificationStorageTest(t, enabled, false, recipients, false)
+}
+
+func setupChannelAvailabilityNotificationScopesTest(t *testing.T, channelEnabled, groupEnabled bool, recipients []string) {
+	setupChannelAvailabilityNotificationStorageTest(t, channelEnabled, groupEnabled, recipients, true)
+}
+
+func setupChannelAvailabilityNotificationStorageTest(t *testing.T, channelEnabled, groupEnabled bool, recipients []string, scopedStorage bool) {
 	t.Helper()
 	previousDB := model.DB
 	previousSender := sendChannelAvailabilityEmail
@@ -25,12 +33,22 @@ func setupChannelAvailabilityNotificationTest(t *testing.T, enabled bool, recipi
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	model.DB = db
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.ChannelAvailabilityState{}, &model.ChannelAvailabilityNotificationEvent{}))
+	models := []any{
+		&model.Channel{},
+		&model.Ability{},
+		&model.ChannelAvailabilityState{},
+		&model.ChannelAvailabilityNotificationEvent{},
+	}
+	if scopedStorage {
+		models = append(models, &model.ChannelAvailabilityChannelState{}, &model.ChannelAvailabilityGroupState{})
+	}
+	require.NoError(t, db.AutoMigrate(models...))
 	recipientsJSON, err := common.Marshal(recipients)
 	require.NoError(t, err)
 	require.True(t, config.GlobalConfig.Update("monitor_setting", map[string]string{
-		"channel_availability_notify_enabled":    common.Interface2String(enabled),
-		"channel_availability_notify_recipients": string(recipientsJSON),
+		"channel_availability_notify_enabled":       common.Interface2String(channelEnabled),
+		"channel_group_availability_notify_enabled": common.Interface2String(groupEnabled),
+		"channel_availability_notify_recipients":    string(recipientsJSON),
 	}))
 	t.Cleanup(func() {
 		model.DB = previousDB
@@ -40,20 +58,26 @@ func setupChannelAvailabilityNotificationTest(t *testing.T, enabled bool, recipi
 }
 
 type availabilityMonitorSettingSnapshot struct {
-	Enabled    bool
-	Recipients []string
+	ChannelEnabled bool
+	GroupEnabled   bool
+	Recipients     []string
 }
 
 func operationSettingSnapshotForTest() availabilityMonitorSettingSnapshot {
 	setting := operation_setting.GetMonitorSettingSnapshot()
-	return availabilityMonitorSettingSnapshot{Enabled: setting.ChannelAvailabilityNotifyEnabled, Recipients: setting.ChannelAvailabilityNotifyRecipients}
+	return availabilityMonitorSettingSnapshot{
+		ChannelEnabled: setting.ChannelAvailabilityNotifyEnabled,
+		GroupEnabled:   setting.ChannelGroupAvailabilityNotifyEnabled,
+		Recipients:     setting.ChannelAvailabilityNotifyRecipients,
+	}
 }
 
 func restoreOperationSettingForTest(snapshot availabilityMonitorSettingSnapshot) {
 	recipientsJSON, _ := common.Marshal(snapshot.Recipients)
 	config.GlobalConfig.Update("monitor_setting", map[string]string{
-		"channel_availability_notify_enabled":    common.Interface2String(snapshot.Enabled),
-		"channel_availability_notify_recipients": string(recipientsJSON),
+		"channel_availability_notify_enabled":       common.Interface2String(snapshot.ChannelEnabled),
+		"channel_group_availability_notify_enabled": common.Interface2String(snapshot.GroupEnabled),
+		"channel_availability_notify_recipients":    string(recipientsJSON),
 	})
 }
 
@@ -244,6 +268,140 @@ func TestSendChannelAvailabilityTestEmailsDoesNotChangeState(t *testing.T) {
 	var eventCount int64
 	require.NoError(t, model.DB.Model(&model.ChannelAvailabilityNotificationEvent{}).Count(&eventCount).Error)
 	assert.Zero(t, eventCount)
+}
+
+func TestEvaluateChannelGroupAvailabilitySendsLastOutageAndFirstRecovery(t *testing.T) {
+	setupChannelAvailabilityNotificationScopesTest(t, false, true, []string{"admin@example.com"})
+	channels := []model.Channel{
+		{Name: "primary", Group: "alpha", Status: common.ChannelStatusEnabled},
+		{Name: "secondary", Group: "alpha", Status: common.ChannelStatusEnabled},
+	}
+	require.NoError(t, model.DB.Create(&channels).Error)
+	require.NoError(t, model.InitializeChannelAvailabilityState())
+
+	var subjects []string
+	var contents []string
+	sendChannelAvailabilityEmail = func(subject, recipient, content string) error {
+		assert.Equal(t, "admin@example.com", recipient)
+		subjects = append(subjects, subject)
+		contents = append(contents, content)
+		return nil
+	}
+
+	require.NoError(t, model.DB.Model(&channels[0]).Update("status", common.ChannelStatusAutoDisabled).Error)
+	result, err := EvaluateChannelAvailability(ChannelAvailabilitySourceHealthCheck, []ChannelAvailabilityRelatedChannel{{ID: channels[0].Id, Name: channels[0].Name}})
+	require.NoError(t, err)
+	assert.Empty(t, result.Deliveries)
+	assert.Empty(t, subjects)
+
+	require.NoError(t, model.DB.Model(&channels[1]).Update("status", common.ChannelStatusAutoDisabled).Error)
+	result, err = EvaluateChannelAvailability(ChannelAvailabilitySourceHealthCheck, []ChannelAvailabilityRelatedChannel{{ID: channels[1].Id, Name: channels[1].Name}})
+	require.NoError(t, err)
+	require.Len(t, result.Deliveries, 1)
+	require.Len(t, subjects, 1)
+	assert.Contains(t, subjects[0], "分组「alpha」全部渠道不可用")
+	assert.Contains(t, contents[0], "【触发项】")
+	assert.Contains(t, contents[0], "secondary")
+	assert.Contains(t, contents[0], "当前可用渠道")
+
+	require.NoError(t, model.DB.Model(&channels[0]).Update("status", common.ChannelStatusEnabled).Error)
+	result, err = EvaluateChannelAvailability(ChannelAvailabilitySourceManualStatus, []ChannelAvailabilityRelatedChannel{{ID: channels[0].Id, Name: channels[0].Name}})
+	require.NoError(t, err)
+	require.Len(t, result.Deliveries, 1)
+	require.Len(t, subjects, 2)
+	assert.Contains(t, subjects[1], "分组「alpha」已恢复可用")
+	assert.Contains(t, contents[1], "primary")
+
+	var events []model.ChannelAvailabilityNotificationEvent
+	require.NoError(t, model.DB.Where("scope = ?", model.ChannelAvailabilityEventScopeGroup).Order("notification_revision asc").Find(&events).Error)
+	require.Len(t, events, 2)
+	assert.Equal(t, model.ChannelAvailabilityEventCompleted, events[0].Status)
+	assert.Equal(t, model.ChannelAvailabilityEventCompleted, events[1].Status)
+}
+
+func TestEvaluateChannelAvailabilityDeliversChannelAndGroupScopesTogether(t *testing.T) {
+	setupChannelAvailabilityNotificationScopesTest(t, true, true, []string{"admin@example.com"})
+	channel := model.Channel{
+		Name:   "primary",
+		Group:  "alpha",
+		Status: common.ChannelStatusEnabled,
+	}
+	require.NoError(t, model.DB.Create(&channel).Error)
+	require.NoError(t, model.InitializeChannelAvailabilityState())
+
+	var subjects []string
+	sendChannelAvailabilityEmail = func(subject, recipient, content string) error {
+		assert.Equal(t, "admin@example.com", recipient)
+		subjects = append(subjects, subject)
+		return nil
+	}
+
+	require.NoError(t, model.DB.Model(&channel).Update("status", common.ChannelStatusAutoDisabled).Error)
+	result, err := EvaluateChannelAvailability(ChannelAvailabilitySourceHealthCheck, []ChannelAvailabilityRelatedChannel{{ID: channel.Id, Name: channel.Name}})
+	require.NoError(t, err)
+	require.Len(t, result.Deliveries, 2)
+	require.Len(t, subjects, 2)
+	assert.Contains(t, subjects[0], "渠道「primary」全部下游不可用")
+	assert.Contains(t, subjects[1], "分组「alpha」全部渠道不可用")
+
+	var events []model.ChannelAvailabilityNotificationEvent
+	require.NoError(t, model.DB.Order("notification_revision asc").Find(&events).Error)
+	require.Len(t, events, 2)
+	assert.Equal(t, model.ChannelAvailabilityEventScopeChannel, events[0].Scope)
+	assert.Equal(t, model.ChannelAvailabilityEventScopeGroup, events[1].Scope)
+	assert.Equal(t, model.ChannelAvailabilityEventCompleted, events[0].Status)
+	assert.Equal(t, model.ChannelAvailabilityEventCompleted, events[1].Status)
+}
+
+func TestDrainChannelAvailabilityEventsHonorsIndependentScopes(t *testing.T) {
+	setupChannelAvailabilityNotificationScopesTest(t, false, true, []string{"admin@example.com"})
+	require.NoError(t, model.InitializeChannelAvailabilityState())
+	events := []model.ChannelAvailabilityNotificationEvent{
+		{
+			NotificationRevision: 1,
+			Scope:                model.ChannelAvailabilityEventScopeChannel,
+			ChannelID:            1,
+			ChannelName:          "disabled-scope",
+			ToAvailable:          false,
+			RecipientsJSON:       `["admin@example.com"]`,
+			Status:               model.ChannelAvailabilityEventPending,
+			CreatedAt:            time.Now().Unix(),
+		},
+		{
+			NotificationRevision: 2,
+			Scope:                model.ChannelAvailabilityEventScopeGroup,
+			GroupName:            "alpha",
+			ToAvailable:          false,
+			RecipientsJSON:       `["admin@example.com"]`,
+			RelatedChannelsJSON:  `[{"id":2,"name":"trigger","available":false,"triggered":true}]`,
+			Status:               model.ChannelAvailabilityEventPending,
+			CreatedAt:            time.Now().Unix(),
+		},
+	}
+	require.NoError(t, model.DB.Create(&events).Error)
+	deliveries := 0
+	sendChannelAvailabilityEmail = func(subject, recipient, content string) error {
+		deliveries++
+		assert.Contains(t, subject, "分组「alpha」")
+		return nil
+	}
+
+	results, err := DrainChannelAvailabilityNotificationEvents()
+	require.NoError(t, err)
+	assert.Equal(t, 1, deliveries)
+	assert.NotContains(t, results, events[0].ID)
+	assert.Contains(t, results, events[1].ID)
+
+	var stored []model.ChannelAvailabilityNotificationEvent
+	require.NoError(t, model.DB.Order("notification_revision asc").Find(&stored).Error)
+	require.Len(t, stored, 2)
+	assert.Equal(t, model.ChannelAvailabilityEventCancelled, stored[0].Status)
+	assert.Equal(t, model.ChannelAvailabilityEventCompleted, stored[1].Status)
+}
+
+func TestChannelAvailabilitySourceLabelDistinguishesChannelEdit(t *testing.T) {
+	assert.Equal(t, "编辑渠道", channelAvailabilitySourceLabel(ChannelAvailabilitySourceEdit))
+	assert.Equal(t, "多 Key 状态变更", channelAvailabilitySourceLabel(ChannelAvailabilitySourceMultiKey))
 }
 
 func TestDeferredChannelChangesAreEvaluatedOnceAfterHealthCycle(t *testing.T) {

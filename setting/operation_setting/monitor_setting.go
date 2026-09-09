@@ -13,19 +13,20 @@ import (
 )
 
 type MonitorSetting struct {
-	AutoTestChannelEnabled              bool     `json:"auto_test_channel_enabled"`
-	AutoTestChannelMinutes              float64  `json:"auto_test_channel_minutes"`
-	ChannelTestMode                     string   `json:"channel_test_mode"`
-	ZeroTokenAsFailure                  bool     `json:"zero_token_as_failure"`
-	FirstTokenTimeoutSeconds            int      `json:"first_token_timeout_seconds"`
-	AutoDisableStrategy                 string   `json:"auto_disable_strategy"`
-	AutoDisableWindowMinutes            int      `json:"auto_disable_window_minutes"`
-	AutoDisableWindowFailures           int      `json:"auto_disable_window_failures"`
-	AutoDisableRateSampleSize           int      `json:"auto_disable_rate_sample_size"`
-	AutoDisableRateMinSamples           int      `json:"auto_disable_rate_min_samples"`
-	AutoDisableRateThresholdPercent     float64  `json:"auto_disable_rate_threshold_percent"`
-	ChannelAvailabilityNotifyEnabled    bool     `json:"channel_availability_notify_enabled"`
-	ChannelAvailabilityNotifyRecipients []string `json:"channel_availability_notify_recipients"`
+	AutoTestChannelEnabled                bool     `json:"auto_test_channel_enabled"`
+	AutoTestChannelMinutes                float64  `json:"auto_test_channel_minutes"`
+	ChannelTestMode                       string   `json:"channel_test_mode"`
+	ZeroTokenAsFailure                    bool     `json:"zero_token_as_failure"`
+	FirstTokenTimeoutSeconds              int      `json:"first_token_timeout_seconds"`
+	AutoDisableStrategy                   string   `json:"auto_disable_strategy"`
+	AutoDisableWindowMinutes              int      `json:"auto_disable_window_minutes"`
+	AutoDisableWindowFailures             int      `json:"auto_disable_window_failures"`
+	AutoDisableRateSampleSize             int      `json:"auto_disable_rate_sample_size"`
+	AutoDisableRateMinSamples             int      `json:"auto_disable_rate_min_samples"`
+	AutoDisableRateThresholdPercent       float64  `json:"auto_disable_rate_threshold_percent"`
+	ChannelAvailabilityNotifyEnabled      bool     `json:"channel_availability_notify_enabled"`
+	ChannelGroupAvailabilityNotifyEnabled bool     `json:"channel_group_availability_notify_enabled"`
+	ChannelAvailabilityNotifyRecipients   []string `json:"channel_availability_notify_recipients"`
 }
 
 const (
@@ -41,19 +42,20 @@ const (
 
 // 默认配置
 var monitorSetting = MonitorSetting{
-	AutoTestChannelEnabled:              false,
-	AutoTestChannelMinutes:              10,
-	ChannelTestMode:                     ChannelTestModeScheduledAll,
-	ZeroTokenAsFailure:                  false,
-	FirstTokenTimeoutSeconds:            0,
-	AutoDisableStrategy:                 AutoDisableStrategyConsecutive,
-	AutoDisableWindowMinutes:            10,
-	AutoDisableWindowFailures:           5,
-	AutoDisableRateSampleSize:           20,
-	AutoDisableRateMinSamples:           10,
-	AutoDisableRateThresholdPercent:     60,
-	ChannelAvailabilityNotifyEnabled:    false,
-	ChannelAvailabilityNotifyRecipients: []string{},
+	AutoTestChannelEnabled:                false,
+	AutoTestChannelMinutes:                10,
+	ChannelTestMode:                       ChannelTestModeScheduledAll,
+	ZeroTokenAsFailure:                    false,
+	FirstTokenTimeoutSeconds:              0,
+	AutoDisableStrategy:                   AutoDisableStrategyConsecutive,
+	AutoDisableWindowMinutes:              10,
+	AutoDisableWindowFailures:             5,
+	AutoDisableRateSampleSize:             20,
+	AutoDisableRateMinSamples:             10,
+	AutoDisableRateThresholdPercent:       60,
+	ChannelAvailabilityNotifyEnabled:      false,
+	ChannelGroupAvailabilityNotifyEnabled: false,
+	ChannelAvailabilityNotifyRecipients:   []string{},
 }
 
 func init() {
@@ -158,7 +160,7 @@ func ValidateMonitorOption(key, value string) error {
 		if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) || parsed <= 0 || parsed > 100 {
 			return fmt.Errorf("%s must be a finite number greater than 0 and at most 100", key)
 		}
-	case "monitor_setting.channel_availability_notify_enabled":
+	case "monitor_setting.channel_availability_notify_enabled", "monitor_setting.channel_group_availability_notify_enabled":
 		if _, err := strconv.ParseBool(value); err != nil {
 			return fmt.Errorf("%s must be a boolean", key)
 		}

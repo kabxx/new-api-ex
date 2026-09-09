@@ -22,6 +22,7 @@ const (
 	ChannelAvailabilitySourceTag                = "channel tag status change"
 	ChannelAvailabilitySourceCreate             = "channel created"
 	ChannelAvailabilitySourceCopy               = "channel copied"
+	ChannelAvailabilitySourceEdit               = "channel edited"
 	ChannelAvailabilitySourceDelete             = "channel deleted"
 	ChannelAvailabilitySourceMultiKey           = "multi-key status change"
 	ChannelAvailabilitySourceOther              = "channel state change"
@@ -33,8 +34,11 @@ const (
 )
 
 type ChannelAvailabilityRelatedChannel struct {
-	ID   int    `json:"id"`
-	Name string `json:"name"`
+	ID        int    `json:"id"`
+	Name      string `json:"name"`
+	Available bool   `json:"available,omitempty"`
+	Triggered bool   `json:"triggered,omitempty"`
+	Removed   bool   `json:"removed,omitempty"`
 }
 
 type ChannelAvailabilityEmailResult struct {
@@ -63,7 +67,7 @@ func SyncChannelAvailabilityBaseline() error {
 func EvaluateChannelAvailability(source string, related []ChannelAvailabilityRelatedChannel) (ChannelAvailabilityEvaluation, error) {
 	setting := operation_setting.GetMonitorSettingSnapshot()
 	recipients := []string{}
-	if setting.ChannelAvailabilityNotifyEnabled {
+	if setting.ChannelAvailabilityNotifyEnabled || setting.ChannelGroupAvailabilityNotifyEnabled {
 		var err error
 		recipients, err = operation_setting.NormalizeChannelAvailabilityNotifyRecipients(setting.ChannelAvailabilityNotifyRecipients)
 		if err != nil {
@@ -190,6 +194,36 @@ func EvaluateChannelAvailability(source string, related []ChannelAvailabilityRel
 			}
 		}
 	}
+	if model.ChannelAvailabilityGroupNotificationStorageAvailable() {
+		triggeredIDs := make([]int, 0, len(related))
+		for _, channel := range related {
+			if channel.ID > 0 {
+				triggeredIDs = append(triggeredIDs, channel.ID)
+			}
+		}
+		groupEvents, groupErr := model.ReconcileChannelAvailabilityGroupNotifications(model.ChannelAvailabilityGroupNotificationInput{
+			Notify:              setting.ChannelGroupAvailabilityNotifyEnabled,
+			Source:              source,
+			TriggeredChannelIDs: triggeredIDs,
+			RecipientsJSON:      string(recipientsJSON),
+		})
+		if groupErr != nil {
+			if firstErr == nil {
+				firstErr = groupErr
+			}
+		} else {
+			for _, event := range groupEvents {
+				events = append(events, event)
+				transition := transitionFromAvailabilityEvent(event)
+				result.Transitions = append(result.Transitions, transition)
+				if result.Transition == nil {
+					result.Transition = transition
+				}
+			}
+		}
+	} else if setting.ChannelGroupAvailabilityNotifyEnabled && firstErr == nil {
+		firstErr = model.ErrChannelAvailabilityGroupStateUnavailable
+	}
 	if len(events) > 0 {
 		wakeChannelAvailabilityNotificationWorker()
 	}
@@ -235,6 +269,7 @@ func transitionFromAvailabilityEvent(event *model.ChannelAvailabilityNotificatio
 		Snapshot: model.ChannelAvailabilitySnapshot{
 			ChannelID:    event.ChannelID,
 			ChannelName:  event.ChannelName,
+			GroupName:    event.GroupName,
 			Available:    event.ToAvailable,
 			EnabledCount: event.EnabledCount,
 			TotalCount:   event.TotalCount,
@@ -246,7 +281,8 @@ func DrainChannelAvailabilityNotificationEvents() (map[int64][]ChannelAvailabili
 	owner := common.GetRandomString(32)
 	allResults := make(map[int64][]ChannelAvailabilityEmailResult)
 	for {
-		if !operation_setting.GetMonitorSettingSnapshot().ChannelAvailabilityNotifyEnabled {
+		setting := operation_setting.GetMonitorSettingSnapshot()
+		if !setting.ChannelAvailabilityNotifyEnabled && !setting.ChannelGroupAvailabilityNotifyEnabled {
 			return allResults, nil
 		}
 		event, err := model.ClaimNextChannelAvailabilityNotificationEvent(owner, time.Now().Unix())
@@ -255,6 +291,20 @@ func DrainChannelAvailabilityNotificationEvents() (map[int64][]ChannelAvailabili
 		}
 		if event == nil {
 			return allResults, nil
+		}
+		scope := event.Scope
+		if scope == "" {
+			scope = model.ChannelAvailabilityEventScopeChannel
+		}
+		scopeEnabled := setting.ChannelAvailabilityNotifyEnabled
+		if scope == model.ChannelAvailabilityEventScopeGroup {
+			scopeEnabled = setting.ChannelGroupAvailabilityNotifyEnabled
+		}
+		if !scopeEnabled {
+			if err := model.CancelClaimedChannelAvailabilityNotificationEvent(event.ID, owner, "notification scope disabled"); err != nil {
+				return allResults, err
+			}
+			continue
 		}
 		var recipients []string
 		var related []ChannelAvailabilityRelatedChannel
@@ -274,6 +324,9 @@ func DrainChannelAvailabilityNotificationEvents() (map[int64][]ChannelAvailabili
 		}
 		transition := transitionFromAvailabilityEvent(event)
 		subject, content := buildChannelAvailabilityEmail(transition, event.Source, related, false, time.Unix(event.CreatedAt, 0))
+		if scope == model.ChannelAvailabilityEventScopeGroup {
+			subject, content = buildChannelGroupAvailabilityEmail(event, related, time.Unix(event.CreatedAt, 0))
+		}
 		results := deliverChannelAvailabilityEmails(recipients, subject, content)
 		resultJSON, err := common.Marshal(results)
 		if err != nil {
@@ -319,14 +372,16 @@ func channelAvailabilityNotificationWorker() {
 
 func resumeChannelAvailabilityNotificationEvents() {
 	for {
-		if !operation_setting.GetMonitorSettingSnapshot().ChannelAvailabilityNotifyEnabled {
+		setting := operation_setting.GetMonitorSettingSnapshot()
+		if !setting.ChannelAvailabilityNotifyEnabled && !setting.ChannelGroupAvailabilityNotifyEnabled {
 			return
 		}
 		if _, err := DrainChannelAvailabilityNotificationEvents(); err != nil {
 			common.SysLog("failed to resume channel availability notifications: " + err.Error())
 			return
 		}
-		if !operation_setting.GetMonitorSettingSnapshot().ChannelAvailabilityNotifyEnabled {
+		setting = operation_setting.GetMonitorSettingSnapshot()
+		if !setting.ChannelAvailabilityNotifyEnabled && !setting.ChannelGroupAvailabilityNotifyEnabled {
 			return
 		}
 		now := time.Now()
@@ -457,6 +512,65 @@ func buildChannelAvailabilityEmail(transition *model.ChannelAvailabilityTransiti
 	return subject, content
 }
 
+func buildChannelGroupAvailabilityEmail(event *model.ChannelAvailabilityNotificationEvent, related []ChannelAvailabilityRelatedChannel, occurredAt time.Time) (string, string) {
+	stateLabel := fmt.Sprintf("分组「%s」全部渠道不可用", event.GroupName)
+	stateDescription := fmt.Sprintf("分组「%s」当前没有可用渠道，请尽快检查组内渠道和上游服务。", event.GroupName)
+	if event.ToAvailable {
+		stateLabel = fmt.Sprintf("分组「%s」已恢复可用", event.GroupName)
+		stateDescription = fmt.Sprintf("分组「%s」已恢复至少一个可用渠道。", event.GroupName)
+	}
+	if occurredAt.IsZero() {
+		occurredAt = time.Now()
+	}
+
+	var channelList strings.Builder
+	if len(related) > 0 {
+		channelList.WriteString("<h3>组内渠道</h3><ul>")
+		limit := len(related)
+		if limit > maxAvailabilityRelatedChannels {
+			limit = maxAvailabilityRelatedChannels
+		}
+		for _, channel := range related[:limit] {
+			status := "不可用"
+			if channel.Removed {
+				status = "已移出分组"
+			} else if channel.Available {
+				status = "可用"
+			}
+			trigger := ""
+			if channel.Triggered {
+				trigger = "<strong style=\"color:#b91c1c\">【触发项】</strong> "
+			}
+			channelList.WriteString(fmt.Sprintf(
+				"<li>%s#%d %s — %s</li>",
+				trigger,
+				channel.ID,
+				html.EscapeString(channel.Name),
+				html.EscapeString(status),
+			))
+		}
+		if len(related) > limit {
+			channelList.WriteString(fmt.Sprintf("<li>另有 %d 个渠道</li>", len(related)-limit))
+		}
+		channelList.WriteString("</ul>")
+	}
+
+	subject := fmt.Sprintf("[%s] %s", common.SystemName, stateLabel)
+	content := fmt.Sprintf(
+		"<h2>%s</h2><p>%s</p><table><tr><td>系统</td><td>%s</td></tr><tr><td>渠道分组</td><td>%s</td></tr><tr><td>发生时间</td><td>%s</td></tr><tr><td>当前可用渠道</td><td>%d</td></tr><tr><td>分组渠道总数</td><td>%d</td></tr><tr><td>触发来源</td><td>%s</td></tr></table>%s",
+		html.EscapeString(stateLabel),
+		html.EscapeString(stateDescription),
+		html.EscapeString(common.SystemName),
+		html.EscapeString(event.GroupName),
+		html.EscapeString(occurredAt.Format(time.RFC1123Z)),
+		event.EnabledCount,
+		event.TotalCount,
+		html.EscapeString(channelAvailabilitySourceLabel(event.Source)),
+		channelList.String(),
+	)
+	return subject, content
+}
+
 func channelAvailabilitySourceLabel(source string) string {
 	switch source {
 	case ChannelAvailabilitySourceAutomaticDisable:
@@ -475,6 +589,8 @@ func channelAvailabilitySourceLabel(source string) string {
 		return "新增渠道"
 	case ChannelAvailabilitySourceCopy:
 		return "复制渠道"
+	case ChannelAvailabilitySourceEdit:
+		return "编辑渠道"
 	case ChannelAvailabilitySourceDelete:
 		return "删除渠道"
 	case ChannelAvailabilitySourceMultiKey:

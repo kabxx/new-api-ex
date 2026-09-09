@@ -128,6 +128,10 @@ const MODELS_SECTIONS = [
             settings['monitor_setting.auto_disable_rate_threshold_percent'],
           'monitor_setting.channel_availability_notify_enabled':
             settings['monitor_setting.channel_availability_notify_enabled'],
+          'monitor_setting.channel_group_availability_notify_enabled':
+            settings[
+              'monitor_setting.channel_group_availability_notify_enabled'
+            ],
           'monitor_setting.channel_availability_notify_recipients':
             settings['monitor_setting.channel_availability_notify_recipients'],
         }}

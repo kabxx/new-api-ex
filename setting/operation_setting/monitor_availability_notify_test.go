@@ -31,6 +31,8 @@ func TestNormalizeChannelAvailabilityNotifyRecipientsRejectsEmptyAndInvalid(t *t
 func TestValidateMonitorAvailabilityNotificationOptions(t *testing.T) {
 	require.NoError(t, ValidateMonitorOption("monitor_setting.channel_availability_notify_enabled", "true"))
 	require.Error(t, ValidateMonitorOption("monitor_setting.channel_availability_notify_enabled", "sometimes"))
+	require.NoError(t, ValidateMonitorOption("monitor_setting.channel_group_availability_notify_enabled", "true"))
+	require.Error(t, ValidateMonitorOption("monitor_setting.channel_group_availability_notify_enabled", "sometimes"))
 	require.NoError(t, ValidateMonitorOption("monitor_setting.channel_availability_notify_recipients", `[]`))
 	require.NoError(t, ValidateMonitorOption("monitor_setting.channel_availability_notify_recipients", `["a@example.com"]`))
 	require.Error(t, ValidateMonitorOption("monitor_setting.channel_availability_notify_recipients", `["invalid"]`))

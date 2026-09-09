@@ -39,15 +39,16 @@ var routingReliabilityBulkOptionKeys = map[string]struct{}{
 	"monitor_setting.auto_test_channel_enabled": {},
 	"monitor_setting.auto_test_channel_minutes": {},
 	"monitor_setting.channel_test_mode":         {}, "monitor_setting.zero_token_as_failure": {},
-	"monitor_setting.first_token_timeout_seconds":            {},
-	"monitor_setting.auto_disable_strategy":                  {},
-	"monitor_setting.auto_disable_window_minutes":            {},
-	"monitor_setting.auto_disable_window_failures":           {},
-	"monitor_setting.auto_disable_rate_sample_size":          {},
-	"monitor_setting.auto_disable_rate_min_samples":          {},
-	"monitor_setting.auto_disable_rate_threshold_percent":    {},
-	"monitor_setting.channel_availability_notify_enabled":    {},
-	"monitor_setting.channel_availability_notify_recipients": {},
+	"monitor_setting.first_token_timeout_seconds":               {},
+	"monitor_setting.auto_disable_strategy":                     {},
+	"monitor_setting.auto_disable_window_minutes":               {},
+	"monitor_setting.auto_disable_window_failures":              {},
+	"monitor_setting.auto_disable_rate_sample_size":             {},
+	"monitor_setting.auto_disable_rate_min_samples":             {},
+	"monitor_setting.auto_disable_rate_threshold_percent":       {},
+	"monitor_setting.channel_availability_notify_enabled":       {},
+	"monitor_setting.channel_group_availability_notify_enabled": {},
+	"monitor_setting.channel_availability_notify_recipients":    {},
 }
 
 func IsRoutingReliabilityBulkOptionKey(key string) bool {
@@ -315,27 +316,33 @@ func validateOptionValue(key string, value string) error {
 
 func validateChannelAvailabilityNotificationCombination(values map[string]string) error {
 	const (
-		enabledKey    = "monitor_setting.channel_availability_notify_enabled"
-		recipientsKey = "monitor_setting.channel_availability_notify_recipients"
+		channelEnabledKey = "monitor_setting.channel_availability_notify_enabled"
+		groupEnabledKey   = "monitor_setting.channel_group_availability_notify_enabled"
+		recipientsKey     = "monitor_setting.channel_availability_notify_recipients"
 	)
-	_, updatesEnabled := values[enabledKey]
+	_, updatesChannelEnabled := values[channelEnabledKey]
+	_, updatesGroupEnabled := values[groupEnabledKey]
 	_, updatesRecipients := values[recipientsKey]
-	if !updatesEnabled && !updatesRecipients {
+	if !updatesChannelEnabled && !updatesGroupEnabled && !updatesRecipients {
 		return nil
 	}
 
 	setting := operation_setting.GetMonitorSettingSnapshot()
-	enabled := setting.ChannelAvailabilityNotifyEnabled
+	channelEnabled := setting.ChannelAvailabilityNotifyEnabled
+	groupEnabled := setting.ChannelGroupAvailabilityNotifyEnabled
 	recipients := setting.ChannelAvailabilityNotifyRecipients
-	if value, ok := values[enabledKey]; ok {
-		enabled, _ = strconv.ParseBool(value)
+	if value, ok := values[channelEnabledKey]; ok {
+		channelEnabled, _ = strconv.ParseBool(value)
+	}
+	if value, ok := values[groupEnabledKey]; ok {
+		groupEnabled, _ = strconv.ParseBool(value)
 	}
 	if value, ok := values[recipientsKey]; ok {
 		if err := common.UnmarshalJsonStr(value, &recipients); err != nil {
 			return err
 		}
 	}
-	if !enabled {
+	if !channelEnabled && !groupEnabled {
 		return nil
 	}
 	if _, err := operation_setting.NormalizeChannelAvailabilityNotifyRecipients(recipients); err != nil {
@@ -492,19 +499,30 @@ func publishRoutingReliabilityOptions(values map[string]string, parsed parsedRou
 	}
 }
 
-func syncAvailabilityOnNotificationToggle(tx *gorm.DB, values map[string]string, currentEnabled bool) error {
-	value, ok := values["monitor_setting.channel_availability_notify_enabled"]
-	if !ok {
-		return nil
+func syncAvailabilityOnNotificationToggle(tx *gorm.DB, values map[string]string, currentSetting operation_setting.MonitorSetting) error {
+	if value, ok := values["monitor_setting.channel_availability_notify_enabled"]; ok {
+		enabled, _ := strconv.ParseBool(value)
+		if enabled != currentSetting.ChannelAvailabilityNotifyEnabled {
+			if err := CancelPendingChannelAvailabilityNotificationEventsForScopeWithDB(tx, ChannelAvailabilityEventScopeChannel); err != nil {
+				return err
+			}
+			if err := SyncChannelAvailabilityStateWithDB(tx); err != nil {
+				return err
+			}
+		}
 	}
-	enabled, _ := strconv.ParseBool(value)
-	if enabled == currentEnabled {
-		return nil
+	if value, ok := values["monitor_setting.channel_group_availability_notify_enabled"]; ok {
+		enabled, _ := strconv.ParseBool(value)
+		if enabled != currentSetting.ChannelGroupAvailabilityNotifyEnabled {
+			if err := CancelPendingChannelAvailabilityNotificationEventsForScopeWithDB(tx, ChannelAvailabilityEventScopeGroup); err != nil {
+				return err
+			}
+			if err := SyncChannelAvailabilityGroupStateWithDB(tx); err != nil {
+				return err
+			}
+		}
 	}
-	if err := CancelPendingChannelAvailabilityNotificationEventsWithDB(tx); err != nil {
-		return err
-	}
-	return SyncChannelAvailabilityStateWithDB(tx)
+	return nil
 }
 
 func UpdateRoutingReliabilityOptionsBulk(values map[string]string) error {
@@ -528,7 +546,7 @@ func UpdateRoutingReliabilityOptionsBulk(values map[string]string) error {
 				return err
 			}
 		}
-		return syncAvailabilityOnNotificationToggle(tx, prepared, currentMonitorSetting.ChannelAvailabilityNotifyEnabled)
+		return syncAvailabilityOnNotificationToggle(tx, prepared, currentMonitorSetting)
 	}); err != nil {
 		return err
 	}
@@ -557,7 +575,7 @@ func UpdateOption(key string, value string) error {
 		if err := tx.Save(&option).Error; err != nil {
 			return err
 		}
-		return syncAvailabilityOnNotificationToggle(tx, map[string]string{key: value}, currentMonitorSetting.ChannelAvailabilityNotifyEnabled)
+		return syncAvailabilityOnNotificationToggle(tx, map[string]string{key: value}, currentMonitorSetting)
 	})
 	if err != nil {
 		return err
@@ -608,7 +626,7 @@ func UpdateOptionsBulk(values map[string]string) error {
 				return err
 			}
 		}
-		return syncAvailabilityOnNotificationToggle(tx, values, currentMonitorSetting.ChannelAvailabilityNotifyEnabled)
+		return syncAvailabilityOnNotificationToggle(tx, values, currentMonitorSetting)
 	})
 	if err != nil {
 		return err

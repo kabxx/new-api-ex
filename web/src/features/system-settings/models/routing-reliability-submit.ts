@@ -53,6 +53,7 @@ export const ROUTING_RELIABILITY_OPTION_KEYS = [
   'monitor_setting.auto_disable_rate_min_samples',
   'monitor_setting.auto_disable_rate_threshold_percent',
   'monitor_setting.channel_availability_notify_enabled',
+  'monitor_setting.channel_group_availability_notify_enabled',
   'monitor_setting.channel_availability_notify_recipients',
 ] as const
 

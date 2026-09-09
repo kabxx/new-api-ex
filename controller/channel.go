@@ -1136,7 +1136,7 @@ func UpdateChannel(c *gin.Context) {
 			common.SysLog(fmt.Sprintf("failed to reset channel selection metrics #%d after key change: %v", channel.Id, resetErr))
 		}
 	}
-	evaluateChannelAvailability(service.ChannelAvailabilitySourceMultiKey, []service.ChannelAvailabilityRelatedChannel{{ID: channel.Id, Name: channel.Name}})
+	evaluateChannelAvailability(service.ChannelAvailabilitySourceEdit, []service.ChannelAvailabilityRelatedChannel{{ID: channel.Id, Name: channel.Name}})
 	model.InitChannelCache()
 	if proxyChanged && originSettings.EffectiveProxyMode() == dto.ChannelProxyModeCustom {
 		service.InvalidateProxyClient(originSettings.Proxy)

@@ -24,12 +24,20 @@ import {
   classifyAvailabilityTestResponse,
   formatAvailabilityRecipientInput,
   getAvailabilityRecipientInputState,
+  hasEnabledAvailabilityNotificationScope,
   normalizeAvailabilityNotificationFormValues,
   normalizeAvailabilityRecipientOption,
   parseAvailabilityRecipients,
 } from '../channel-availability-notification.ts'
 
 describe('channel availability notification recipients', () => {
+  test('enables shared recipient settings when either notification scope is on', () => {
+    assert.equal(hasEnabledAvailabilityNotificationScope(false, false), false)
+    assert.equal(hasEnabledAvailabilityNotificationScope(true, false), true)
+    assert.equal(hasEnabledAvailabilityNotificationScope(false, true), true)
+    assert.equal(hasEnabledAvailabilityNotificationScope(true, true), true)
+  })
+
   test('parses supported separators and deduplicates case-insensitively', () => {
     assert.deepEqual(
       parseAvailabilityRecipients(
@@ -142,10 +150,12 @@ describe('channel availability notification recipients', () => {
     assert.deepEqual(
       normalizeAvailabilityNotificationFormValues(
         false,
+        true,
         'Saved@example.com;saved@EXAMPLE.com;other@example.com'
       ),
       {
-        enabled: false,
+        channelEnabled: false,
+        groupEnabled: true,
         recipients: ['Saved@example.com', 'other@example.com'],
       }
     )

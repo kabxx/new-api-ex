@@ -32,17 +32,20 @@ describe('routing reliability bulk submission', () => {
     const baseline = {
       RetryTimes: 10,
       'monitor_setting.channel_availability_notify_enabled': false,
+      'monitor_setting.channel_group_availability_notify_enabled': false,
       'monitor_setting.channel_availability_notify_recipients': '[]',
     }
     const current = {
       RetryTimes: 10,
       'monitor_setting.channel_availability_notify_enabled': true,
+      'monitor_setting.channel_group_availability_notify_enabled': true,
       'monitor_setting.channel_availability_notify_recipients':
         '["First@example.com","second@example.com"]',
     }
 
     assert.deepEqual(buildChangedOptionPayload(current, baseline), {
       'monitor_setting.channel_availability_notify_enabled': 'true',
+      'monitor_setting.channel_group_availability_notify_enabled': 'true',
       'monitor_setting.channel_availability_notify_recipients':
         '["First@example.com","second@example.com"]',
     })
@@ -73,7 +76,7 @@ describe('routing reliability bulk submission', () => {
       RetryTimes: '20',
       'retry_setting.same_channel_retry_times': '2',
     })
-    assert.equal(ROUTING_RELIABILITY_OPTION_KEYS.length, 33)
+    assert.equal(ROUTING_RELIABILITY_OPTION_KEYS.length, 34)
     for (const key of [
       'retry_setting.same_channel_retry_times',
       'retry_setting.same_priority_strategy',
@@ -84,6 +87,7 @@ describe('routing reliability bulk submission', () => {
       'monitor_setting.auto_disable_rate_min_samples',
       'monitor_setting.auto_disable_rate_threshold_percent',
       'monitor_setting.first_token_timeout_seconds',
+      'monitor_setting.channel_group_availability_notify_enabled',
     ] as const) {
       assert.equal(ROUTING_RELIABILITY_OPTION_KEYS.includes(key), true)
     }

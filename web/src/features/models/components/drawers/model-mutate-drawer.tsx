@@ -357,6 +357,7 @@ export function ModelMutateDrawer({
       'monitor_setting.auto_disable_rate_min_samples': 10,
       'monitor_setting.auto_disable_rate_threshold_percent': 60,
       'monitor_setting.channel_availability_notify_enabled': false,
+      'monitor_setting.channel_group_availability_notify_enabled': false,
       'monitor_setting.channel_availability_notify_recipients': [],
       'channel_affinity_setting.enabled': false,
       'channel_affinity_setting.switch_on_success': true,

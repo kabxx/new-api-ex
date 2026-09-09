@@ -289,6 +289,7 @@ export type ModelSettings = {
   'monitor_setting.auto_disable_rate_min_samples': number
   'monitor_setting.auto_disable_rate_threshold_percent': number
   'monitor_setting.channel_availability_notify_enabled': boolean
+  'monitor_setting.channel_group_availability_notify_enabled': boolean
   'monitor_setting.channel_availability_notify_recipients': string[]
   'channel_affinity_setting.enabled': boolean
   'channel_affinity_setting.switch_on_success': boolean

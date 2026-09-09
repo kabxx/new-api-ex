@@ -36,6 +36,13 @@ export type AvailabilityTestFeedback = {
   message: string
 }
 
+export function hasEnabledAvailabilityNotificationScope(
+  channelEnabled: boolean,
+  groupEnabled: boolean
+): boolean {
+  return channelEnabled || groupEnabled
+}
+
 export function parseAvailabilityRecipients(input: string): string[] {
   const recipients: string[] = []
   const seen = new Set<string>()
@@ -101,11 +108,17 @@ export function formatAvailabilityRecipientInput(value: unknown): string {
 }
 
 export function normalizeAvailabilityNotificationFormValues(
-  enabled: boolean,
+  channelEnabled: boolean,
+  groupEnabled: boolean,
   recipientInput: string
-): { enabled: boolean; recipients: string[] } {
+): {
+  channelEnabled: boolean
+  groupEnabled: boolean
+  recipients: string[]
+} {
   return {
-    enabled,
+    channelEnabled,
+    groupEnabled,
     recipients: normalizeAvailabilityRecipientOption(recipientInput),
   }
 }

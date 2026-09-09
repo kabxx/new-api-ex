@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,6 +21,9 @@ const (
 	ChannelAvailabilityEventProcessing = "processing"
 	ChannelAvailabilityEventCompleted  = "completed"
 	ChannelAvailabilityEventCancelled  = "cancelled"
+
+	ChannelAvailabilityEventScopeChannel = "channel"
+	ChannelAvailabilityEventScopeGroup   = "group"
 )
 
 type ChannelAvailabilityState struct {
@@ -49,10 +53,12 @@ type ChannelAvailabilityChannelState struct {
 }
 
 type ChannelAvailabilityNotificationEvent struct {
-	ID                   int64 `gorm:"primaryKey;autoIncrement"`
-	NotificationRevision int64 `gorm:"uniqueIndex;not null"`
-	ChannelID            int   `gorm:"index;not null;default:0"`
+	ID                   int64  `gorm:"primaryKey;autoIncrement"`
+	NotificationRevision int64  `gorm:"uniqueIndex;not null"`
+	Scope                string `gorm:"index;not null;default:channel"`
+	ChannelID            int    `gorm:"index;not null;default:0"`
 	ChannelName          string
+	GroupName            string `gorm:"index"`
 	FromAvailable        bool
 	ToAvailable          bool
 	EnabledCount         int64
@@ -71,6 +77,7 @@ type ChannelAvailabilityNotificationEvent struct {
 type ChannelAvailabilitySnapshot struct {
 	ChannelID    int
 	ChannelName  string
+	GroupName    string
 	Available    bool
 	EnabledCount int64
 	TotalCount   int64
@@ -154,6 +161,14 @@ func channelAvailabilityNotificationColumnsAvailable(db *gorm.DB) bool {
 	}
 	return db.Migrator().HasColumn(&ChannelAvailabilityNotificationEvent{}, "channel_id") &&
 		db.Migrator().HasColumn(&ChannelAvailabilityNotificationEvent{}, "channel_name")
+}
+
+func channelAvailabilityNotificationScopeColumnsAvailable(db *gorm.DB) bool {
+	if db == nil || !db.Migrator().HasTable(&ChannelAvailabilityNotificationEvent{}) {
+		return false
+	}
+	return db.Migrator().HasColumn(&ChannelAvailabilityNotificationEvent{}, "scope") &&
+		db.Migrator().HasColumn(&ChannelAvailabilityNotificationEvent{}, "group_name")
 }
 
 func channelAvailabilitySnapshotFromChannel(channel *Channel) ChannelAvailabilitySnapshot {
@@ -349,8 +364,12 @@ func cancelLegacyChannelAvailabilityNotificationEvents(db *gorm.DB) error {
 		return nil
 	}
 	now := time.Now().Unix()
-	return db.Model(&ChannelAvailabilityNotificationEvent{}).
-		Where("channel_id = ? AND status IN ?", 0, []string{ChannelAvailabilityEventPending, ChannelAvailabilityEventProcessing}).
+	query := db.Model(&ChannelAvailabilityNotificationEvent{}).
+		Where("channel_id = ? AND status IN ?", 0, []string{ChannelAvailabilityEventPending, ChannelAvailabilityEventProcessing})
+	if channelAvailabilityNotificationScopeColumnsAvailable(db) {
+		query = query.Where("scope = ? OR scope = '' OR scope IS NULL", ChannelAvailabilityEventScopeChannel)
+	}
+	return query.
 		Updates(map[string]any{
 			"status":       ChannelAvailabilityEventCancelled,
 			"owner":        "",
@@ -393,7 +412,10 @@ func InitializeChannelAvailabilityState() error {
 	if err := cancelLegacyChannelAvailabilityNotificationEvents(DB); err != nil {
 		return err
 	}
-	return initializeChannelAvailabilityChannelStates()
+	if err := initializeChannelAvailabilityChannelStates(); err != nil {
+		return err
+	}
+	return initializeChannelAvailabilityGroupStates()
 }
 
 func syncChannelAvailabilityStateWithDB(db *gorm.DB) error {
@@ -573,8 +595,15 @@ func createChannelAvailabilityNotificationEvent(tx *gorm.DB, event *ChannelAvail
 	// During an online migration the legacy event table can exist before the
 	// newly added channel columns. Keep the aggregate compatibility path
 	// writable until that migration finishes.
+	omit := make([]string, 0, 4)
 	if !channelAvailabilityNotificationColumnsAvailable(tx) {
-		return tx.Omit("ChannelID", "ChannelName").Create(event).Error
+		omit = append(omit, "ChannelID", "ChannelName")
+	}
+	if !channelAvailabilityNotificationScopeColumnsAvailable(tx) {
+		omit = append(omit, "Scope", "GroupName")
+	}
+	if len(omit) > 0 {
+		return tx.Omit(omit...).Create(event).Error
 	}
 	return tx.Create(event).Error
 }
@@ -645,6 +674,7 @@ func reconcileChannelAvailabilityNotificationForChannelOnce(db *gorm.DB, input C
 			}
 			queued := &ChannelAvailabilityNotificationEvent{
 				NotificationRevision: notificationRevision,
+				Scope:                ChannelAvailabilityEventScopeChannel,
 				ChannelID:            input.ChannelID,
 				ChannelName:          channelName,
 				FromAvailable:        before.NotifiedAvailable,
@@ -757,6 +787,7 @@ func reconcileChannelAvailabilityNotificationOnce(db *gorm.DB, input ChannelAvai
 			notificationRevision++
 			queued := &ChannelAvailabilityNotificationEvent{
 				NotificationRevision: notificationRevision,
+				Scope:                ChannelAvailabilityEventScopeChannel,
 				FromAvailable:        before.NotifiedAvailable,
 				ToAvailable:          snapshot.Available,
 				EnabledCount:         snapshot.EnabledCount,
@@ -884,9 +915,29 @@ func GetChannelAvailabilityNotificationRetryAt(now int64) (int64, error) {
 }
 
 func CancelPendingChannelAvailabilityNotificationEventsWithDB(db *gorm.DB) error {
+	return cancelPendingChannelAvailabilityNotificationEventsForScopeWithDB(db, "")
+}
+
+func CancelPendingChannelAvailabilityNotificationEventsForScopeWithDB(db *gorm.DB, scope string) error {
+	return cancelPendingChannelAvailabilityNotificationEventsForScopeWithDB(db, scope)
+}
+
+func cancelPendingChannelAvailabilityNotificationEventsForScopeWithDB(db *gorm.DB, scope string) error {
 	now := time.Now().Unix()
-	return db.Model(&ChannelAvailabilityNotificationEvent{}).
-		Where("status IN ?", []string{ChannelAvailabilityEventPending, ChannelAvailabilityEventProcessing}).
+	query := db.Model(&ChannelAvailabilityNotificationEvent{}).
+		Where("status IN ?", []string{ChannelAvailabilityEventPending, ChannelAvailabilityEventProcessing})
+	if scope != "" {
+		if !channelAvailabilityNotificationScopeColumnsAvailable(db) {
+			if scope == ChannelAvailabilityEventScopeGroup {
+				return nil
+			}
+		} else if scope == ChannelAvailabilityEventScopeChannel {
+			query = query.Where("scope = ? OR scope = '' OR scope IS NULL", ChannelAvailabilityEventScopeChannel)
+		} else {
+			query = query.Where("scope = ?", scope)
+		}
+	}
+	return query.
 		Updates(map[string]any{
 			"status":       ChannelAvailabilityEventCancelled,
 			"owner":        "",
@@ -894,6 +945,32 @@ func CancelPendingChannelAvailabilityNotificationEventsWithDB(db *gorm.DB) error
 			"result_json":  `{"cancelled":"notifications disabled or reconfigured"}`,
 			"completed_at": now,
 		}).Error
+}
+
+func CancelClaimedChannelAvailabilityNotificationEvent(id int64, owner, reason string) error {
+	if strings.TrimSpace(reason) == "" {
+		reason = "notification scope disabled"
+	}
+	resultJSON, err := common.Marshal(map[string]string{"cancelled": reason})
+	if err != nil {
+		return err
+	}
+	result := DB.Model(&ChannelAvailabilityNotificationEvent{}).
+		Where("id = ? AND status = ? AND owner = ?", id, ChannelAvailabilityEventProcessing, owner).
+		Updates(map[string]any{
+			"status":       ChannelAvailabilityEventCancelled,
+			"owner":        "",
+			"lease_until":  0,
+			"result_json":  string(resultJSON),
+			"completed_at": time.Now().Unix(),
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return fmt.Errorf("channel availability notification event lease lost")
+	}
+	return nil
 }
 
 func CompleteChannelAvailabilityNotificationEvent(id int64, owner, resultJSON string) error {
