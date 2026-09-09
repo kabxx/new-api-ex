@@ -209,20 +209,11 @@ func main() {
 		Handler: server,
 	}
 
-	httpsSrv, err := startHTTPSServer(server)
-	if err != nil {
-		common.FatalLog("failed to start HTTPS server: " + err.Error())
-		return
-	}
-
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			common.FatalLog("failed to start HTTP server: " + err.Error())
 		}
 	}()
-	if httpsSrv != nil {
-		common.SysLog("HTTPS server listening on " + httpsSrv.Addr)
-	}
 
 	time.Sleep(100 * time.Millisecond)
 
@@ -239,11 +230,6 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
 		common.SysError(fmt.Sprintf("server forced to shutdown: %v", err))
-	}
-	if httpsSrv != nil {
-		if err := httpsSrv.Shutdown(ctx); err != nil {
-			common.SysError(fmt.Sprintf("HTTPS server forced to shutdown: %v", err))
-		}
 	}
 	// 内存中的看板数据保存入库，避免重启丢失未落库数据 (issue #5679)
 	if common.DataExportEnabled {
