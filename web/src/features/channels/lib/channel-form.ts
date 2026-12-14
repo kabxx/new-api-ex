@@ -522,11 +522,13 @@ export function transformChannelToFormDefaults(
       const shards = normalizeHttp2ConnectionShards(
         parsed.http2_connection_shards
       )
+      const proxyMode = resolveChannelProxyMode(parsed.proxy_mode, proxy)
       extraSettings = {
-        proxy_mode: resolveChannelProxyMode(parsed.proxy_mode, proxy),
+        proxy_mode: proxyMode,
         force_format: parsed.force_format || false,
         thinking_to_content: parsed.thinking_to_content || false,
-        proxy,
+        // Explicit system/direct modes never expose or retain a proxy address.
+        proxy: proxyMode === 'custom' ? proxy : '',
         http_protocol: protocol,
         http2_connection_shards: protocol === HTTP_PROTOCOL_HTTP1 ? 1 : shards,
         pass_through_body_enabled: parsed.pass_through_body_enabled || false,
@@ -642,12 +644,13 @@ export function transformChannelToFormDefaults(
  * Build the setting JSON string from form extra settings
  */
 export function buildSettingJSON(formData: ChannelFormValues): string {
-  const proxy = formData.proxy?.trim() || ''
+  const proxyMode = resolveChannelProxyMode(formData.proxy_mode, formData.proxy)
+  const proxy = proxyMode === 'custom' ? formData.proxy?.trim() || '' : ''
   const settingObj: Record<string, unknown> = {
     force_format: formData.force_format || false,
     thinking_to_content: formData.thinking_to_content || false,
     proxy,
-    proxy_mode: resolveChannelProxyMode(formData.proxy_mode, proxy),
+    proxy_mode: proxyMode,
     pass_through_body_enabled: formData.pass_through_body_enabled || false,
     system_prompt: formData.system_prompt || '',
     system_prompt_override: formData.system_prompt_override || false,

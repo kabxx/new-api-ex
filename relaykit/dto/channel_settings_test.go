@@ -619,13 +619,44 @@ func TestChannelSettingsValidateProxyMode(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid channel proxy mode")
 }
 
+func TestChannelSettingsNormalizeProxyClearsNonCustomModes(t *testing.T) {
+	tests := []struct {
+		name string
+		mode ChannelProxyMode
+	}{
+		{name: "system", mode: ChannelProxyModeSystem},
+		{name: "direct", mode: ChannelProxyModeDirect},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			settings := ChannelSettings{
+				ProxyMode: tt.mode,
+				Proxy:     " http://proxy.example:8080 ",
+			}
+			settings.NormalizeProxy()
+			assert.Empty(t, settings.Proxy)
+		})
+	}
+
+	custom := ChannelSettings{
+		ProxyMode: ChannelProxyModeCustom,
+		Proxy:     " http://proxy.example:8080 ",
+	}
+	custom.NormalizeProxy()
+	assert.Equal(t, "http://proxy.example:8080", custom.Proxy)
+}
+
 func TestChannelSettingsProxyModeJSONRoundTrip(t *testing.T) {
 	var settings ChannelSettings
 	require.NoError(t, json.Unmarshal([]byte(`{"proxy_mode":"direct","proxy":"retained"}`), &settings))
 	assert.Equal(t, ChannelProxyModeDirect, settings.ProxyMode)
 	assert.Equal(t, ChannelProxyModeDirect, settings.EffectiveProxyMode())
 
+	settings.NormalizeProxy()
+	assert.Empty(t, settings.Proxy)
+
 	encoded, err := json.Marshal(settings)
 	require.NoError(t, err)
 	assert.Contains(t, string(encoded), `"proxy_mode":"direct"`)
+	assert.Contains(t, string(encoded), `"proxy":""`)
 }

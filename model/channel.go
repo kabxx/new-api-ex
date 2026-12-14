@@ -1565,9 +1565,8 @@ func (channel *Channel) ValidateSettings() error {
 	if err := channelParams.ValidateProxyMode(); err != nil {
 		return err
 	}
-	// A retained proxy address is intentionally ignored in explicit system or
-	// direct mode. Validate it only when it is effective (including legacy
-	// settings, where a non-empty address implies custom mode).
+	// A retained proxy address is ignored in explicit system or direct mode.
+	// It is normalized before persistence by NormalizeSettings.
 	if channelParams.EffectiveProxyMode() == dto.ChannelProxyModeCustom {
 		if _, err := common.ParseProxyURLStrict(channelParams.Proxy); err != nil {
 			return fmt.Errorf("invalid channel proxy: %w", err)
@@ -1601,6 +1600,21 @@ func (channel *Channel) ValidateSettings() error {
 	return nil
 }
 
+// NormalizeSettings removes proxy addresses that cannot be used by the
+// selected explicit system or direct mode before a channel is persisted.
+func (channel *Channel) NormalizeSettings() error {
+	if channel == nil || channel.Setting == nil || strings.TrimSpace(*channel.Setting) == "" {
+		return nil
+	}
+	settings := dto.ChannelSettings{}
+	if err := common.Unmarshal([]byte(*channel.Setting), &settings); err != nil {
+		return err
+	}
+	settings.NormalizeProxy()
+	channel.SetSetting(settings)
+	return nil
+}
+
 func (channel *Channel) GetSetting() dto.ChannelSettings {
 	setting := dto.ChannelSettings{}
 	if channel.Setting != nil && *channel.Setting != "" {
@@ -1615,6 +1629,7 @@ func (channel *Channel) GetSetting() dto.ChannelSettings {
 }
 
 func (channel *Channel) SetSetting(setting dto.ChannelSettings) {
+	setting.NormalizeProxy()
 	settingBytes, err := common.Marshal(setting)
 	if err != nil {
 		common.SysLog(fmt.Sprintf("failed to marshal setting: channel_id=%d, error=%v", channel.Id, err))

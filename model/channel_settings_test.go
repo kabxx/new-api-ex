@@ -41,17 +41,32 @@ func TestChannelValidateSettingsRejectsInvalidHTTPTransport(t *testing.T) {
 	}
 }
 
-func TestChannelValidateSettingsIgnoresRetainedProxyOutsideCustomMode(t *testing.T) {
+func TestChannelSetSettingClearsProxyOutsideCustomMode(t *testing.T) {
 	for _, mode := range []dto.ChannelProxyMode{dto.ChannelProxyModeSystem, dto.ChannelProxyModeDirect} {
 		t.Run(string(mode), func(t *testing.T) {
 			channel := &Channel{}
 			channel.SetSetting(dto.ChannelSettings{
 				ProxyMode: mode,
-				Proxy:     "not a proxy URL",
+				Proxy:     "http://proxy.example:8080",
 			})
+			assert.Empty(t, channel.GetSetting().Proxy)
 			require.NoError(t, channel.ValidateSettings())
 		})
 	}
+}
+
+func TestChannelNormalizeSettingsClearsCraftedRetainedProxy(t *testing.T) {
+	channel := &Channel{
+		Setting: func() *string {
+			value := `{"proxy_mode":"direct","proxy":"http://proxy.example:8080"}`
+			return &value
+		}(),
+	}
+
+	require.NoError(t, channel.NormalizeSettings())
+	settings := channel.GetSetting()
+	assert.Equal(t, dto.ChannelProxyModeDirect, settings.ProxyMode)
+	assert.Empty(t, settings.Proxy)
 }
 
 func TestChannelValidateSettingsRequiresValidCustomProxy(t *testing.T) {

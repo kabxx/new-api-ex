@@ -99,16 +99,16 @@ describe('channel proxy mode form behavior', () => {
     assert.equal(values.proxy, '')
   })
 
-  test('keeps an explicit direct mode even when a saved proxy is present', () => {
+  test('hides a retained proxy address for explicit direct mode', () => {
     const values = transformChannelToFormDefaults(
       makeChannel('{"proxy":"http://proxy.example:8080","proxy_mode":"direct"}')
     )
 
     assert.equal(values.proxy_mode, 'direct')
-    assert.equal(values.proxy, 'http://proxy.example:8080')
+    assert.equal(values.proxy, '')
   })
 
-  test('serializes the selected mode and preserves the saved proxy address', () => {
+  test('serializes direct mode without a proxy address', () => {
     const values = validFormValues({
       proxy_mode: 'direct',
       proxy: 'http://proxy.example:8080',
@@ -120,7 +120,7 @@ describe('channel proxy mode form behavior', () => {
     >
 
     assert.equal(setting.proxy_mode, 'direct')
-    assert.equal(setting.proxy, 'http://proxy.example:8080')
+    assert.equal(setting.proxy, '')
   })
 
   test('requires a proxy address in specified proxy mode', () => {

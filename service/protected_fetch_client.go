@@ -61,7 +61,7 @@ func newProtectedFetchHTTPClient() *http.Client {
 
 // newDirectProtectedFetchHTTPClient builds the SSRF-protected fetch client
 // with an explicit nil proxy function. Passing a nil function to the generic
-// constructor would intentionally restore http.ProxyFromEnvironment, so the
+// constructor would intentionally restore the platform system proxy, so the
 // function must be non-nil here.
 func newDirectProtectedFetchHTTPClient() *http.Client {
 	return newProtectedFetchHTTPClientWithProxy(nil, nil, nil, func(*http.Request) (*url.URL, error) {
@@ -70,7 +70,7 @@ func newDirectProtectedFetchHTTPClient() *http.Client {
 }
 
 func newProtectedFetchHTTPClientWithDialer(resolver ssrfResolver, dialContext func(ctx context.Context, network, address string) (net.Conn, error), getProtection func() (*common.SSRFProtection, bool, error)) *http.Client {
-	return newProtectedFetchHTTPClientWithProxy(resolver, dialContext, getProtection, http.ProxyFromEnvironment)
+	return newProtectedFetchHTTPClientWithProxy(resolver, dialContext, getProtection, systemProxyFunc())
 }
 
 func newProtectedFetchHTTPClientWithProxy(resolver ssrfResolver, dialContext func(ctx context.Context, network, address string) (net.Conn, error), getProtection func() (*common.SSRFProtection, bool, error), proxy func(*http.Request) (*url.URL, error)) *http.Client {
@@ -88,7 +88,7 @@ func newProtectedFetchHTTPClientWithProxy(resolver ssrfResolver, dialContext fun
 		getProtection = currentFetchProtection
 	}
 	if proxy == nil {
-		proxy = http.ProxyFromEnvironment
+		proxy = systemProxyFunc()
 	}
 
 	client := &http.Client{
@@ -132,7 +132,7 @@ func (t *ssrfProtectedRoundTripper) CloseIdleConnections() {
 }
 
 func (t *ssrfProtectedRoundTripper) transportFor(proxyURL *url.URL) *http.Transport {
-	// 只按代理地址分组：代理来自环境变量，取值有限，map 有界；
+	// 只按代理地址分组：代理来自平台 system resolver，取值有限，map 有界；
 	// 目标 origin 是用户可控输入，不能作为缓存 key。
 	key := "direct"
 	if proxyURL != nil {

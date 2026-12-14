@@ -25,7 +25,6 @@ import {
   formatAvailabilityRecipientInput,
   getAvailabilityRecipientInputState,
   hasEnabledAvailabilityNotificationScope,
-  normalizeAvailabilityNotificationFormValues,
   normalizeAvailabilityRecipientOption,
   parseAvailabilityRecipients,
 } from '../channel-availability-notification.ts'
@@ -143,21 +142,6 @@ describe('channel availability notification recipients', () => {
         'first@example.com;SECOND@example.com;second@EXAMPLE.com'
       ),
       { recipients: ['first@example.com', 'SECOND@example.com'] }
-    )
-  })
-
-  test('retains normalized recipients while notifications are disabled', () => {
-    assert.deepEqual(
-      normalizeAvailabilityNotificationFormValues(
-        false,
-        true,
-        'Saved@example.com;saved@EXAMPLE.com;other@example.com'
-      ),
-      {
-        channelEnabled: false,
-        groupEnabled: true,
-        recipients: ['Saved@example.com', 'other@example.com'],
-      }
     )
   })
 

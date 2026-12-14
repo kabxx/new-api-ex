@@ -493,11 +493,15 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 		return fmt.Errorf("channel cannot be empty")
 	}
 
-	// 校验 channel settings
-	if err := channel.ValidateSettings(); err != nil {
+	// Normalize explicit system/direct proxy modes before any create/update
+	// persists the channel, so a crafted request cannot retain an address.
+	if err := channel.NormalizeSettings(); err != nil {
 		return fmt.Errorf("渠道额外设置[channel setting] 格式错误：%s", err.Error())
 	}
 
+	if err := channel.ValidateSettings(); err != nil {
+		return fmt.Errorf("渠道额外设置[channel setting] 格式错误：%s", err.Error())
+	}
 	if channel.Type == constant.ChannelTypeNewAPI && strings.TrimSpace(channel.GetBaseURL()) == "" {
 		return fmt.Errorf("New API channel base URL cannot be empty")
 	}
@@ -1259,9 +1263,8 @@ func equalStringPtr(a, b *string) bool {
 }
 
 // channelProxySettingsChanged compares the effective proxy identity rather
-// than the retained address alone. System/direct modes intentionally keep a
-// stale address in settings, so parsing that address would both reject valid
-// mode switches and invalidate unrelated proxy clients.
+// than the proxy address alone. Non-custom modes persist without an address,
+// so only custom proxy changes invalidate a cached proxy client.
 func channelProxySettingsChanged(previous, next dto.ChannelSettings) bool {
 	previousMode := previous.EffectiveProxyMode()
 	nextMode := next.EffectiveProxyMode()

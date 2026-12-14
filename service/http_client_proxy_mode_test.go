@@ -25,6 +25,9 @@ func TestGetHttpClientForChannelSettingsSelectsProxyMode(t *testing.T) {
 	systemClient, err := GetHttpClientForChannelSettings(dto.ChannelSettings{ProxyMode: dto.ChannelProxyModeSystem})
 	require.NoError(t, err)
 	require.Same(t, httpClient, systemClient)
+	systemTransport, ok := systemClient.Transport.(*http.Transport)
+	require.True(t, ok)
+	require.NotNil(t, systemTransport.Proxy)
 
 	legacyClient, err := GetHttpClientForChannelSettings(dto.ChannelSettings{})
 	require.NoError(t, err)

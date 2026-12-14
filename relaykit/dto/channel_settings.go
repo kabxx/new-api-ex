@@ -11,13 +11,13 @@ import (
 )
 
 type ChannelSettings struct {
-	ForceFormat            bool   `json:"force_format,omitempty"`
-	ThinkingToContent      bool   `json:"thinking_to_content,omitempty"`
-	Proxy                  string `json:"proxy"`
+	ForceFormat            bool             `json:"force_format,omitempty"`
+	ThinkingToContent      bool             `json:"thinking_to_content,omitempty"`
+	Proxy                  string           `json:"proxy"`
 	ProxyMode              ChannelProxyMode `json:"proxy_mode,omitempty"`
-	PassThroughBodyEnabled bool   `json:"pass_through_body_enabled,omitempty"`
-	SystemPrompt           string `json:"system_prompt,omitempty"`
-	SystemPromptOverride   bool   `json:"system_prompt_override,omitempty"`
+	PassThroughBodyEnabled bool             `json:"pass_through_body_enabled,omitempty"`
+	SystemPrompt           string           `json:"system_prompt,omitempty"`
+	SystemPromptOverride   bool             `json:"system_prompt_override,omitempty"`
 	// HTTPProtocol controls outbound HTTP version negotiation for this channel.
 	// Accepted values: "", "auto" (default), "http1".
 	HTTPProtocol string `json:"http_protocol,omitempty"`
@@ -72,6 +72,20 @@ func (s ChannelSettings) ValidateProxyMode() error {
 		return nil
 	default:
 		return fmt.Errorf("invalid channel proxy mode: %s", s.ProxyMode)
+	}
+}
+
+// NormalizeProxy removes proxy addresses that are not meaningful for the
+// selected explicit mode. Empty proxy_mode values retain legacy inference.
+func (s *ChannelSettings) NormalizeProxy() {
+	if s == nil {
+		return
+	}
+	switch s.EffectiveProxyMode() {
+	case ChannelProxyModeSystem, ChannelProxyModeDirect:
+		s.Proxy = ""
+	case ChannelProxyModeCustom:
+		s.Proxy = strings.TrimSpace(s.Proxy)
 	}
 }
 

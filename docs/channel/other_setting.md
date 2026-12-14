@@ -1,18 +1,26 @@
 # 渠道额外设置说明
 
-该配置用于设置一些额外的渠道参数，可以通过 JSON 对象进行配置。主要包含以下三个设置项：
+该配置用于设置一些额外的渠道参数，可以通过 JSON 对象进行配置。主要包含以下四类设置项：
 
 1. force_format
     - 用于标识是否对数据进行强制格式化为 OpenAI 格式
     - 类型为布尔值，设置为 true 时启用强制格式化
 
-2. proxy
-    - 用于配置网络代理
+2. proxy_mode
+    - 用于选择渠道出站网络模式，可选 `system`、`custom` 或 `direct`
+    - `system` 按运行平台使用系统代理：Linux/Unix 使用 New API 进程的 `HTTP_PROXY`、`HTTPS_PROXY` 等环境变量，Windows 使用 Windows 原生系统代理配置
+    - Docker 容器属于 Linux/Unix 运行环境，不会自动读取宿主机 Windows 的系统代理；需要宿主机代理时，请选择 `custom` 并填写用户自己的 `host.docker.internal` 等地址
+    - `custom` 使用 `proxy` 中指定的代理地址
+    - `direct` 不使用应用配置的代理，也不使用平台系统代理
+    - `system` 和 `direct` 模式下保存的 `proxy` 会被清空
+
+3. proxy
+    - 用于配置 `custom` 模式的网络代理
     - 类型为字符串，支持 `http`、`https`、`socks5` 和 `socks5h` 协议
     - 保存时必须包含协议和主机；仅允许空路径或根路径 `/`，不允许 query 或 fragment
     - SOCKS 代理未填写端口时，运行时使用默认端口 `1080`
 
-3. thinking_to_content
+4. thinking_to_content
    - 用于标识是否将思考内容`reasoning_content`转换为`<think>`标签拼接到内容中返回
    - 类型为布尔值，设置为 true 时启用思考内容转换
 
@@ -20,12 +28,13 @@
 
 ## JSON 格式示例
 
-以下是一个示例配置，启用强制格式化并设置了代理地址：
+以下示例使用指定代理模式：
 
 ```json
 {
     "force_format": true,
     "thinking_to_content": true,
+    "proxy_mode": "custom",
     "proxy": "socks5://proxy.example:1080"
 }
 ```

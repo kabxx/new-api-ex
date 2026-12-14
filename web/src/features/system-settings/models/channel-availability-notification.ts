@@ -107,22 +107,6 @@ export function formatAvailabilityRecipientInput(value: unknown): string {
   return normalizeAvailabilityRecipientOption(value).join('\n')
 }
 
-export function normalizeAvailabilityNotificationFormValues(
-  channelEnabled: boolean,
-  groupEnabled: boolean,
-  recipientInput: string
-): {
-  channelEnabled: boolean
-  groupEnabled: boolean
-  recipients: string[]
-} {
-  return {
-    channelEnabled,
-    groupEnabled,
-    recipients: normalizeAvailabilityRecipientOption(recipientInput),
-  }
-}
-
 export function buildAvailabilityNotificationTestRequest(
   input: string
 ): { recipients: string[] } | null {

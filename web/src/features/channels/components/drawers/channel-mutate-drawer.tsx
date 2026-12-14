@@ -4196,9 +4196,16 @@ export function ChannelMutateDrawer({
                                       })
                                     )}
                                     value={field.value || 'system'}
-                                    onValueChange={(value) =>
-                                      field.onChange(value || 'system')
-                                    }
+                                    onValueChange={(value) => {
+                                      const nextMode = value || 'system'
+                                      field.onChange(nextMode)
+                                      if (nextMode !== 'custom') {
+                                        form.setValue('proxy', '', {
+                                          shouldDirty: true,
+                                          shouldValidate: true,
+                                        })
+                                      }
+                                    }}
                                   >
                                     <FormControl>
                                       <SelectTrigger className='w-full'>
@@ -4222,7 +4229,7 @@ export function ChannelMutateDrawer({
                                   </Select>
                                   <FormDescription>
                                     {t(
-                                      'System proxy uses the environment of the server running New API; direct mode bypasses all proxies.'
+                                      'System proxy uses the environment of the server running New API; direct mode bypasses application and environment proxies.'
                                     )}
                                   </FormDescription>
                                   <FormMessage />
@@ -4248,9 +4255,6 @@ export function ChannelMutateDrawer({
                                   <FormDescription>
                                     {t(
                                       'Network proxy for this channel (supports HTTP, HTTPS, SOCKS5, and SOCKS5H)'
-                                    )}{' '}
-                                    {t(
-                                      'The saved proxy address is kept when switching modes.'
                                     )}
                                   </FormDescription>
                                   <FormMessage />

@@ -91,7 +91,7 @@ func newRelayHTTPTransport() *http.Transport {
 			KeepAlive: 30 * time.Second,
 		}
 		transport = &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
+			Proxy:                 systemProxyFunc(),
 			DialContext:           dialer.DialContext,
 			ForceAttemptHTTP2:     true,
 			TLSHandshakeTimeout:   10 * time.Second,
@@ -105,6 +105,7 @@ func newRelayHTTPTransport() *http.Transport {
 	if common.TLSInsecureSkipVerify {
 		transport.TLSClientConfig = common.InsecureTLSConfig
 	}
+	transport.Proxy = systemProxyFunc()
 	return transport
 }
 
@@ -144,8 +145,8 @@ func GetHttpClient() *http.Client {
 	return httpClient
 }
 
-// GetHttpClientWithoutProxy returns a relay client that bypasses HTTP(S)_PROXY
-// and other process-level proxy environment variables.
+// GetHttpClientWithoutProxy returns a relay client that bypasses platform
+// system proxy configuration.
 func GetHttpClientWithoutProxy() *http.Client {
 	if directHTTPClient != nil {
 		return directHTTPClient
@@ -156,7 +157,7 @@ func GetHttpClientWithoutProxy() *http.Client {
 }
 
 // ResolveChannelProxy converts channel settings to the proxy argument expected
-// by older task and provider helpers. Empty means the system/environment proxy;
+// by older task and provider helpers. Empty means the platform system proxy;
 // DirectProxyURL means an explicit direct connection.
 func ResolveChannelProxy(settings dto.ChannelSettings) string {
 	switch settings.EffectiveProxyMode() {
@@ -387,10 +388,10 @@ func configureProxyTransport(transport *http.Transport, proxyURL *url.URL) error
 }
 
 func newTransportFactory(proxyURL *url.URL, tlsConfig *tls.Config) (func() *http.Transport, error) {
-	return newTransportFactoryWithEnvironmentProxy(proxyURL, tlsConfig, true)
+	return newTransportFactoryWithSystemProxy(proxyURL, tlsConfig, true)
 }
 
-func newTransportFactoryWithEnvironmentProxy(proxyURL *url.URL, tlsConfig *tls.Config, useEnvironmentProxy bool) (func() *http.Transport, error) {
+func newTransportFactoryWithSystemProxy(proxyURL *url.URL, tlsConfig *tls.Config, useSystemProxy bool) (func() *http.Transport, error) {
 	// Validate proxy configuration once before creating shard transports.
 	if proxyURL != nil {
 		probe := newRelayHTTPTransport()
@@ -402,8 +403,8 @@ func newTransportFactoryWithEnvironmentProxy(proxyURL *url.URL, tlsConfig *tls.C
 		transport := newRelayHTTPTransport()
 		if proxyURL != nil {
 			_ = configureProxyTransport(transport, proxyURL)
-		} else if useEnvironmentProxy {
-			transport.Proxy = http.ProxyFromEnvironment
+		} else if useSystemProxy {
+			transport.Proxy = systemProxyFunc()
 		} else {
 			transport.Proxy = nil
 		}
@@ -423,7 +424,7 @@ func newHTTPClientFromPolicy(policy HTTPTransportPolicy, proxyURL *url.URL, tlsC
 }
 
 func newNoProxyHTTPClient(policy HTTPTransportPolicy, tlsConfig *tls.Config) *http.Client {
-	factory, err := newTransportFactoryWithEnvironmentProxy(nil, tlsConfig, false)
+	factory, err := newTransportFactoryWithSystemProxy(nil, tlsConfig, false)
 	if err != nil {
 		// A nil proxy cannot fail validation; retain a defensive fallback for
 		// consistency with newDirectHTTPClient.
@@ -490,9 +491,8 @@ func GetHttpClientWithProxySettings(rawProxyURL string, settings dto.ChannelSett
 	policy := NormalizeHTTPTransportPolicy(settings)
 	trimmedProxyURL := strings.TrimSpace(rawProxyURL)
 	// Explicit channel modes take precedence over the legacy proxy argument.
-	// Older call sites pass settings.Proxy directly, while the UI intentionally
-	// retains that value when switching to system/direct mode. Without this
-	// normalization a retained address would silently override the selection.
+	// Older call sites may still pass a retained address, so normalize it here
+	// as a defense-in-depth boundary before selecting the transport.
 	if strings.TrimSpace(string(settings.ProxyMode)) != "" {
 		switch settings.EffectiveProxyMode() {
 		case dto.ChannelProxyModeSystem:

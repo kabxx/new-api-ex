@@ -81,7 +81,6 @@ import {
   formatAvailabilityRecipientInput,
   getAvailabilityRecipientInputState,
   hasEnabledAvailabilityNotificationScope,
-  normalizeAvailabilityNotificationFormValues,
   normalizeAvailabilityRecipientOption,
 } from './channel-availability-notification'
 import {
@@ -492,12 +491,6 @@ const normalizeDefaults = (
 const normalizeFormValues = (
   values: RoutingReliabilityFormValues
 ): NormalizedRoutingReliabilityValues => {
-  const availabilityNotification = normalizeAvailabilityNotificationFormValues(
-    values.monitor_setting.channel_availability_notify_enabled,
-    values.monitor_setting.channel_group_availability_notify_enabled,
-    values.monitor_setting.channel_availability_notify_recipients
-  )
-
   return {
     RetryTimes: values.RetryTimes,
     ChannelDisableThreshold: values.ChannelDisableThreshold.trim(),
@@ -555,11 +548,13 @@ const normalizeFormValues = (
     'monitor_setting.auto_disable_rate_threshold_percent':
       values.monitor_setting.auto_disable_rate_threshold_percent,
     'monitor_setting.channel_availability_notify_enabled':
-      availabilityNotification.channelEnabled,
+      values.monitor_setting.channel_availability_notify_enabled,
     'monitor_setting.channel_group_availability_notify_enabled':
-      availabilityNotification.groupEnabled,
+      values.monitor_setting.channel_group_availability_notify_enabled,
     'monitor_setting.channel_availability_notify_recipients': JSON.stringify(
-      availabilityNotification.recipients
+      normalizeAvailabilityRecipientOption(
+        values.monitor_setting.channel_availability_notify_recipients
+      )
     ),
   }
 }
