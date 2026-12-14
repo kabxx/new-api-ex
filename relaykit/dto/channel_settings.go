@@ -18,6 +18,8 @@ type ChannelSettings struct {
 	PassThroughBodyEnabled bool             `json:"pass_through_body_enabled,omitempty"`
 	SystemPrompt           string           `json:"system_prompt,omitempty"`
 	SystemPromptOverride   bool             `json:"system_prompt_override,omitempty"`
+	// AutoTestStream defaults to true for scheduled tests when unset.
+	AutoTestStream *bool `json:"auto_test_stream,omitempty"`
 	// HTTPProtocol controls outbound HTTP version negotiation for this channel.
 	// Accepted values: "", "auto" (default), "http1".
 	HTTPProtocol string `json:"http_protocol,omitempty"`

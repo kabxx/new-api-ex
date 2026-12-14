@@ -50,6 +50,11 @@ var claudeModelMap = map[string]string{
 
 const anthropicVersion = "vertex-2023-10-16"
 
+// IsImagenModel reports whether Vertex uses the synchronous prediction endpoint.
+func IsImagenModel(model string) bool {
+	return strings.HasPrefix(model, "imagen")
+}
+
 type Adaptor struct {
 	RequestMode        int
 	AccountCredentials Credentials
@@ -191,7 +196,7 @@ func (a *Adaptor) GetRequestURL(info *relaycommon.RelayInfo) (string, error) {
 			suffix = "generateContent"
 		}
 
-		if strings.HasPrefix(info.UpstreamModelName, "imagen") {
+		if IsImagenModel(info.UpstreamModelName) {
 			suffix = "predict"
 		}
 		return a.getRequestUrl(info, info.UpstreamModelName, suffix)
@@ -234,7 +239,7 @@ func (a *Adaptor) ConvertOpenAIRequest(c *gin.Context, info *relaycommon.RelayIn
 	if request == nil {
 		return nil, errors.New("request is nil")
 	}
-	if a.RequestMode == RequestModeGemini && strings.HasPrefix(info.UpstreamModelName, "imagen") {
+	if a.RequestMode == RequestModeGemini && IsImagenModel(info.UpstreamModelName) {
 		prompt := ""
 		for _, m := range request.Messages {
 			if m.Role == "user" {
@@ -359,7 +364,7 @@ func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycom
 			if info.RelayMode == constant.RelayModeGemini {
 				return gemini.GeminiTextGenerationHandler(c, info, resp)
 			} else {
-				if strings.HasPrefix(info.UpstreamModelName, "imagen") {
+				if IsImagenModel(info.UpstreamModelName) {
 					return gemini.GeminiImageHandler(c, info, resp)
 				}
 				return gemini.GeminiChatHandler(c, info, resp)

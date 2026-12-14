@@ -276,6 +276,7 @@ const SENSITIVE_FORM_FIELDS = [
   'header_override',
   'settings',
   'setting',
+  'auto_test_stream',
   'advanced_custom',
   'proxy_mode',
   'is_enterprise_account',
@@ -342,6 +343,7 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.remark?.trim() ||
     values.priority ||
     values.weight ||
+    values.auto_test_stream === false ||
     (values.proxy_mode && values.proxy_mode !== 'system') ||
     values.proxy?.trim() ||
     values.system_prompt?.trim() ||
@@ -745,6 +747,7 @@ export function ChannelMutateDrawer({
   const currentPriority = form.watch('priority')
   const currentWeight = form.watch('weight')
   const currentTestModel = form.watch('test_model')
+  const currentAutoTestStream = form.watch('auto_test_stream')
   const currentAutoBan = form.watch('auto_ban')
   const currentTag = form.watch('tag')
   const currentRemark = form.watch('remark')
@@ -1013,6 +1016,7 @@ export function ChannelMutateDrawer({
     currentPriority ||
     currentWeight ||
     currentTestModel?.trim() ||
+    currentAutoTestStream === false ||
     (currentAutoBan ?? 1) !== 1
   )
   const internalNotesConfigured = Boolean(
@@ -3716,6 +3720,64 @@ export function ChannelMutateDrawer({
                                   </FormControl>
                                   <FormDescription>
                                     {t(FIELD_DESCRIPTIONS.TEST_MODEL)}
+                                  </FormDescription>
+                                  <FormMessage />
+                                </FormItem>
+                              )}
+                            />
+
+                            <FormField
+                              control={form.control}
+                              name='auto_test_stream'
+                              render={({ field }) => (
+                                <FormItem>
+                                  <FormLabel>
+                                    {t('Automatic Test Request Mode')}
+                                  </FormLabel>
+                                  <Select
+                                    items={[
+                                      {
+                                        value: 'streaming',
+                                        label: t('Streaming (default)'),
+                                      },
+                                      {
+                                        value: 'non-streaming',
+                                        label: t('Non-streaming'),
+                                      },
+                                    ]}
+                                    disabled={sensitiveLocked}
+                                    value={
+                                      field.value === false
+                                        ? 'non-streaming'
+                                        : 'streaming'
+                                    }
+                                    onValueChange={(value) =>
+                                      field.onChange(value !== 'non-streaming')
+                                    }
+                                  >
+                                    <FormControl>
+                                      <SelectTrigger
+                                        ref={field.ref}
+                                        onBlur={field.onBlur}
+                                      >
+                                        <SelectValue />
+                                      </SelectTrigger>
+                                    </FormControl>
+                                    <SelectContent alignItemWithTrigger={false}>
+                                      <SelectGroup>
+                                        <SelectItem value='streaming'>
+                                          {t('Streaming (default)')}
+                                        </SelectItem>
+                                        <SelectItem value='non-streaming'>
+                                          {t('Non-streaming')}
+                                        </SelectItem>
+                                      </SelectGroup>
+                                    </SelectContent>
+                                  </Select>
+                                  <FormDescription>
+                                    {t(
+                                      'Applies to scheduled tests and automatic recovery. Endpoints that require a specific mode use that mode.'
+                                    )}
                                   </FormDescription>
                                   <FormMessage />
                                 </FormItem>

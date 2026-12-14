@@ -84,6 +84,7 @@ export const CHANNEL_PROXY_MODES = ['system', 'custom', 'direct'] as const
 export type ChannelProxyMode = (typeof CHANNEL_PROXY_MODES)[number]
 
 export interface ChannelSettings {
+  auto_test_stream?: boolean
   force_format?: boolean
   thinking_to_content?: boolean
   proxy?: string

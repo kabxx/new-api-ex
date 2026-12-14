@@ -155,7 +155,7 @@ var awsRegionCrossModelPrefixMap = map[string]string{
 
 var ChannelName = "aws"
 
-// 判断是否为Nova模型
-func isNovaModel(modelId string) bool {
-	return strings.Contains(modelId, "nova-")
+// IsNovaModel reports whether the Bedrock adapter uses its synchronous Nova path.
+func IsNovaModel(modelID string) bool {
+	return strings.Contains(modelID, "nova-")
 }

@@ -234,6 +234,7 @@ export const channelFormSchema = z
     priority: z.number().optional(),
     weight: z.number().optional(),
     test_model: z.string().optional(),
+    auto_test_stream: z.boolean().optional(),
     auto_ban: z.number().optional(),
     status: z.number(),
     status_code_mapping: z
@@ -447,6 +448,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   priority: 0,
   weight: 0,
   test_model: '',
+  auto_test_stream: true,
   auto_ban: 1,
   status: CHANNEL_STATUS.ENABLED,
   status_code_mapping: '',
@@ -503,6 +505,7 @@ export function transformChannelToFormDefaults(
 ): ChannelFormValues {
   // Parse channel extra settings from setting field
   let extraSettings = {
+    auto_test_stream: true,
     proxy_mode: 'system' as ChannelProxyMode,
     force_format: false,
     thinking_to_content: false,
@@ -524,6 +527,7 @@ export function transformChannelToFormDefaults(
       )
       const proxyMode = resolveChannelProxyMode(parsed.proxy_mode, proxy)
       extraSettings = {
+        auto_test_stream: parsed.auto_test_stream !== false,
         proxy_mode: proxyMode,
         force_format: parsed.force_format || false,
         thinking_to_content: parsed.thinking_to_content || false,
@@ -663,6 +667,9 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
       : normalizeHttp2ConnectionShards(formData.http2_connection_shards)
 
   // Omit defaults so unchanged channels keep equivalent JSON.
+  if (formData.auto_test_stream === false) {
+    settingObj.auto_test_stream = false
+  }
   if (protocol === HTTP_PROTOCOL_HTTP1) {
     settingObj.http_protocol = HTTP_PROTOCOL_HTTP1
   } else if (shards > 1) {

@@ -116,7 +116,7 @@ func (a *Adaptor) ConvertOpenAIRequest(c *gin.Context, info *relaycommon.RelayIn
 		return nil, errors.New("request is nil")
 	}
 	// 检查是否为Nova模型
-	if isNovaModel(request.Model) {
+	if IsNovaModel(request.Model) {
 		novaReq := convertToNovaRequest(request)
 		a.IsNova = true
 		return novaReq, nil

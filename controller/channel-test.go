@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -21,6 +22,8 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/relay"
+	"github.com/QuantumNous/new-api/relay/channel/aws"
+	"github.com/QuantumNous/new-api/relay/channel/vertex"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -41,6 +44,36 @@ type testResult struct {
 	context     *gin.Context
 	localErr    error
 	newAPIError *types.NewAPIError
+}
+
+type channelTestResponseRecorder struct {
+	*httptest.ResponseRecorder
+}
+
+// Gin's Stream calls CloseNotify. Probes run in-process without a downstream connection.
+func (channelTestResponseRecorder) CloseNotify() <-chan bool { return nil }
+
+// Probe adapters can emit partial output and log a body read error without returning it.
+type channelTestStreamBody struct {
+	io.ReadCloser
+	mu      sync.Mutex
+	readErr error
+}
+
+func (b *channelTestStreamBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		b.mu.Lock()
+		b.readErr = err
+		b.mu.Unlock()
+	}
+	return n, err
+}
+
+func (b *channelTestStreamBody) readError() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.readErr
 }
 
 func normalizeChannelTestEndpoint(channel *model.Channel, modelName, endpointType string) string {
@@ -75,10 +108,11 @@ func resolveChannelTestUserID(c *gin.Context) (int, error) {
 }
 
 func testChannel(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream bool) testResult {
-	return testChannelWithKey(ctx, channel, testUserID, testModel, endpointType, isStream, nil)
+	return testChannelWithKey(ctx, channel, testUserID, testModel, endpointType, &isStream, nil)
 }
 
-func testChannelWithKey(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream bool, forcedKeyIndex *int) testResult {
+// A nil stream override uses the channel's automatic test preference.
+func testChannelWithKey(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, streamOverride *bool, forcedKeyIndex *int) testResult {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -99,7 +133,7 @@ func testChannelWithKey(ctx context.Context, channel *model.Channel, testUserID 
 		}
 	}
 	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
+	c, _ := gin.CreateTestContext(channelTestResponseRecorder{w})
 
 	testModel = strings.TrimSpace(testModel)
 	if testModel == "" {
@@ -128,17 +162,19 @@ func testChannelWithKey(ctx context.Context, channel *model.Channel, testUserID 
 	} else {
 		// 如果没有指定端点类型，使用原有的自动检测逻辑
 
-		if strings.Contains(strings.ToLower(testModel), "rerank") {
+		rerankModel := strings.Contains(strings.ToLower(testModel), "rerank")
+		if rerankModel {
 			requestPath = "/v1/rerank"
 		}
 
-		// 先判断是否为 Embedding 模型
-		if strings.Contains(strings.ToLower(testModel), "embedding") ||
-			strings.HasPrefix(testModel, "m3e") || // m3e 系列模型
-			strings.Contains(testModel, "bge-") || // bge 系列模型
+		// 自动探测保留 rerank 优先级，避免把 bge-reranker 当作 Embedding 模型。
+		embeddingModel := strings.Contains(strings.ToLower(testModel), "embedding") ||
+			strings.HasPrefix(testModel, "m3e") ||
+			strings.Contains(testModel, "bge-") ||
 			strings.Contains(testModel, "embed") ||
-			channel.Type == constant.ChannelTypeMokaAI { // 其他 embedding 模型
-			requestPath = "/v1/embeddings" // 修改请求路径
+			channel.Type == constant.ChannelTypeMokaAI
+		if embeddingModel && (!rerankModel || streamOverride != nil) {
+			requestPath = "/v1/embeddings"
 		}
 
 		// VolcEngine 图像生成模型
@@ -262,6 +298,26 @@ func testChannelWithKey(ctx context.Context, channel *model.Channel, testUserID 
 		}
 	}
 
+	var isStream bool
+	if streamOverride != nil {
+		isStream = *streamOverride
+	} else {
+		settings, _ := common.GetContextKeyType[dto.ChannelSettings](c, constant.ContextKeyChannelSetting)
+		isStream = lo.FromPtrOr(settings.AutoTestStream, true)
+		// The ChatGPT subscription Responses endpoint requires streaming.
+		if channel.Type == constant.ChannelTypeCodex && relayFormat == types.RelayFormatOpenAIResponses {
+			isStream = true
+		}
+		// Use the selected endpoint's request shape for non-streaming probes.
+		switch relayFormat {
+		case types.RelayFormatEmbedding:
+			endpointType = string(constant.EndpointTypeEmbeddings)
+		case types.RelayFormatOpenAIImage:
+			endpointType = string(constant.EndpointTypeImageGeneration)
+		case types.RelayFormatRerank:
+			endpointType = string(constant.EndpointTypeJinaRerank)
+		}
+	}
 	request := buildTestRequest(testModel, endpointType, channel, isStream)
 
 	info, err := relaycommon.GenRelayInfo(c, relayFormat, request, nil)
@@ -274,18 +330,19 @@ func testChannelWithKey(ctx context.Context, channel *model.Channel, testUserID 
 		}
 	}
 
+	if streamOverride == nil {
+		// Embeddings, rerank, image and compact test requests do not use SSE.
+		isStream = info.IsStream
+	}
 	info.IsChannelTest = true
 	info.InitChannelMeta(c)
 
-	err = attachTestBillingRequestInput(info, request)
-	if err != nil {
-		return testResult{
-			context:     c,
-			localErr:    err,
-			newAPIError: types.NewError(err, types.ErrorCodeJsonMarshalFailed),
+	// Azure's older API versions support streaming but reject stream_options.
+	if streamOverride == nil && (!info.SupportStreamOptions || channel.Type == constant.ChannelTypeAzure) {
+		if textRequest, ok := request.(*dto.GeneralOpenAIRequest); ok {
+			textRequest.StreamOptions = nil
 		}
 	}
-
 	err = helper.ModelMappedHelper(c, info, request)
 	if err != nil {
 		return testResult{
@@ -295,8 +352,26 @@ func testChannelWithKey(ctx context.Context, channel *model.Channel, testUserID 
 		}
 	}
 
+	if streamOverride == nil && isStream && automaticTestUsesSynchronousModel(info) {
+		isStream = false
+		info.IsStream = false
+		common.SetContextKey(c, constant.ContextKeyIsStream, false)
+		if textRequest, ok := request.(*dto.GeneralOpenAIRequest); ok {
+			textRequest.Stream = lo.ToPtr(false)
+			textRequest.StreamOptions = nil
+		}
+	}
+
+	// Billing conditions use the caller's model name, as in production relay requests.
+	request.SetModelName(testModel)
+	if err := attachTestBillingRequestInput(info, request); err != nil {
+		return testResult{
+			context:     c,
+			localErr:    err,
+			newAPIError: types.NewError(err, types.ErrorCodeJsonMarshalFailed),
+		}
+	}
 	testModel = info.UpstreamModelName
-	// 更新请求中的模型名称
 	request.SetModelName(testModel)
 
 	apiType, _ := common.ChannelType2APIType(channel.Type)
@@ -466,6 +541,7 @@ func testChannelWithKey(ctx context.Context, channel *model.Channel, testUserID 
 		}
 	}
 	var httpResp *http.Response
+	var streamBody *channelTestStreamBody
 	if resp != nil {
 		httpResp = resp.(*http.Response)
 		if httpResp.StatusCode != http.StatusOK {
@@ -486,6 +562,10 @@ func testChannelWithKey(ctx context.Context, channel *model.Channel, testUserID 
 				newAPIError: types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError),
 			}
 		}
+		if streamOverride == nil && isStream && httpResp.Body != nil {
+			streamBody = &channelTestStreamBody{ReadCloser: httpResp.Body}
+			httpResp.Body = streamBody
+		}
 	}
 	usageA, respErr := adaptor.DoResponse(c, httpResp, info)
 	if respErr != nil {
@@ -493,6 +573,22 @@ func testChannelWithKey(ctx context.Context, channel *model.Channel, testUserID 
 			context:     c,
 			localErr:    respErr,
 			newAPIError: respErr,
+		}
+	}
+	var streamErr error
+	if streamOverride == nil && isStream {
+		if !info.StreamStatus.IsNormalEnd() {
+			streamErr = errors.New(info.StreamStatus.Summary())
+		} else if streamBody != nil {
+			streamErr = streamBody.readError()
+		}
+	}
+	if streamErr != nil {
+		err := fmt.Errorf("upstream test stream ended unexpectedly: %w", streamErr)
+		return testResult{
+			context:     c,
+			localErr:    err,
+			newAPIError: types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusBadGateway),
 		}
 	}
 	if channelTestUsageMissing(usageA) {
@@ -560,6 +656,18 @@ func testChannelWithKey(ctx context.Context, channel *model.Channel, testUserID 
 		context:     c,
 		localErr:    nil,
 		newAPIError: nil,
+	}
+}
+
+// Some adapters accept a chat-shaped probe but always call a synchronous endpoint.
+func automaticTestUsesSynchronousModel(info *relaycommon.RelayInfo) bool {
+	switch info.ChannelType {
+	case constant.ChannelTypeAws:
+		return info.ChannelOtherSettings.AwsKeyType != dto.AwsKeyTypeApiKey && aws.IsNovaModel(info.UpstreamModelName)
+	case constant.ChannelTypeVertexAi:
+		return vertex.IsImagenModel(info.UpstreamModelName)
+	default:
+		return false
 	}
 }
 
@@ -724,10 +832,6 @@ func validateTestResponseBody(respBody []byte, isStream bool) error {
 		return validateStreamTestResponseBody(respBody)
 	}
 	return nil
-}
-
-func shouldUseStreamForAutomaticChannelTest(channel *model.Channel) bool {
-	return channel != nil && channel.Type == constant.ChannelTypeCodex
 }
 
 func detectErrorMessageFromJSONBytes(jsonBytes []byte) string {
@@ -1017,7 +1121,7 @@ const channelAvailabilityDeferredContextKey = "channel_availability_notification
 // cancellation so a system-task runner that loses its lease stops promptly. When
 // report is non-nil it is called after each channel with (processed, total) so
 // the system task can surface progress.
-func performChannelTests(ctx context.Context, channels []*model.Channel, testUserID int, allowDisable bool, report func(processed, total int)) channelTestSummary {
+func performChannelTests(ctx context.Context, channels []*model.Channel, testUserID int, allowDisable, manual bool, report func(processed, total int)) channelTestSummary {
 	summary := channelTestSummary{}
 	relatedChannels := make([]service.ChannelAvailabilityRelatedChannel, 0)
 	completed := true
@@ -1039,7 +1143,11 @@ func performChannelTests(ctx context.Context, channels []*model.Channel, testUse
 		}
 		isChannelEnabled := channel.Status == common.ChannelStatusEnabled
 		tik := time.Now()
-		result := testChannelWithKey(ctx, channel, testUserID, "", "", shouldUseStreamForAutomaticChannelTest(channel), target.forcedKeyIndex)
+		var streamOverride *bool
+		if manual {
+			streamOverride = lo.ToPtr(channel.Type == constant.ChannelTypeCodex)
+		}
+		result := testChannelWithKey(ctx, channel, testUserID, "", "", streamOverride, target.forcedKeyIndex)
 		tok := time.Now()
 		milliseconds := tok.Sub(tik).Milliseconds()
 		if ctx != nil && ctx.Err() != nil {
@@ -1136,8 +1244,9 @@ func finalizeChannelHealthAvailability(completed bool, related []service.Channel
 // through here). It honors ctx cancellation so a runner that loses its lease
 // stops promptly. mode selects the channel set: an empty mode falls back to the
 // configured monitor ChannelTestMode (scheduled behavior), while a manual
-// trigger passes ChannelTestModeScheduledAll to test every channel. When notify
-// is set the root user is notified on completion. Cross-instance execution is
+// trigger passes ChannelTestModeScheduledAll and sets notify. Manual runs keep
+// the existing test request mode and notify the root user on completion.
+// Cross-instance execution is
 // guarded by the system task per-type lock, so no process-local guard is needed.
 func runChannelTestTask(ctx context.Context, mode string, notify bool, report func(processed, total int)) (channelTestSummary, error) {
 	testUserID, err := resolveChannelTestUserID(nil)
@@ -1153,7 +1262,7 @@ func runChannelTestTask(ctx context.Context, mode string, notify bool, report fu
 	}
 	selected := selectChannelsForAutomaticTest(channels, mode)
 	allowDisable := mode != operation_setting.ChannelTestModePassiveRecovery
-	summary := performChannelTests(ctx, selected, testUserID, allowDisable, report)
+	summary := performChannelTests(ctx, selected, testUserID, allowDisable, notify, report)
 	if notify && (ctx == nil || ctx.Err() == nil) {
 		service.NotifyRootUser(dto.NotifyTypeChannelTest, "通道测试完成", "所有通道测试已完成")
 	}
